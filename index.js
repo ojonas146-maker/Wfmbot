@@ -3,7 +3,8 @@
 // require('./test-ws')
 
 
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason } = require('@whiskeysockets/baileys')
+const fs = require('fs')
+const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys')
 const pino = require('pino')
 
 const env = require('./src/config/env')
@@ -29,30 +30,64 @@ require('./src/commands/worldstate')
 require('./src/commands/mcp')
 require('./src/commands/admin')
 
+
 let globalSock = null
+let retry = 0
+let lastPairAt = 0
+
+function wipeAuth(why) {
+  try {
+    fs.rmSync(env.AUTH_DIR, { recursive: true, force: true })
+    console.log(`🧹 auth_info apagado (${why}). Vai gerar um novo código de pareamento.`)
+  } catch (e) {
+    console.error('Falha ao apagar auth_info:', e.message)
+  }
+}
 
 async function startBot() {
-  try {
-    await ensureArbyData()
-    console.log('✅ Dados de Arbitragem/Incursões prontos.')
-  } catch (e) {
-    console.error('Aviso dados locais:', e.message)
+  // fecha o socket antigo (evita sockets/listeners acumulados a cada reconexão)
+  if (globalSock) {
+    try { globalSock.ev.removeAllListeners() } catch (e) {}
+    try { globalSock.end(undefined) } catch (e) {}
+    globalSock = null
   }
 
   const auth = await useMultiFileAuthState(env.AUTH_DIR)
-  const sock = makeWASocket({ auth: auth.state, logger: pino({ level: 'silent' }) })
+
+  const opts = {
+    auth: auth.state,
+    logger: pino({ level: process.env.LOG_LEVEL || 'silent' })
+  }
+  try {
+    const { version } = await fetchLatestBaileysVersion()
+    opts.version = version
+    console.log('[wa] versão do WhatsApp Web:', version.join('.'))
+  } catch (e) {
+    console.warn('[wa] não consegui buscar a versão mais nova, usando a padrão:', e.message)
+  }
+
+  const sock = makeWASocket(opts)
   globalSock = sock
   setGlobalSock(sock)
   sock.ev.on('creds.update', auth.saveCreds)
 
   sock.ev.on('connection.update', async (update) => {
-    if (update.qr && !sock.authState.creds.registered) {
-      const phoneNumber = env.BOT_PHONE
-      const code = await sock.requestPairingCode(phoneNumber)
-      console.log('\nCÓDIGO DE PAREAMENTO:', code, '\n')
+    if (update.qr && !sock.authState.creds.registered && Date.now() - lastPairAt > 120000) {
+      lastPairAt = Date.now()
+      try {
+        const code = await sock.requestPairingCode(env.BOT_PHONE)
+        console.log('\n==============================')
+        console.log('CÓDIGO DE PAREAMENTO:', code)
+        console.log('(número:', env.BOT_PHONE + ')')
+        console.log('==============================\n')
+      } catch (e) {
+        lastPairAt = 0
+        console.error('[pairing] falhou ao pedir código:', e.message)
+      }
     }
 
     if (update.connection === 'open') {
+      retry = 0
       console.log('✅ Bot conectado!')
 
       if (!global.wfmWsInit) {
@@ -94,10 +129,31 @@ async function startBot() {
     }
 
     if (update.connection === 'close') {
-      const code = update.lastDisconnect && update.lastDisconnect.error && update.lastDisconnect.error.output && update.lastDisconnect.error.output.statusCode
-      if (code !== DisconnectReason.loggedOut) startBot()
+      const err = update.lastDisconnect && update.lastDisconnect.error
+      const code = err && err.output && err.output.statusCode
+      console.log(`[wa] conexão fechada. code=${code} msg=${err && err.message}`)
+
+      // sessão inválida/deslogada: apaga e gera novo código de pareamento
+      if (code === DisconnectReason.loggedOut || code === DisconnectReason.badSession) {
+        wipeAuth(`code ${code}`)
+        retry = 0
+        setTimeout(() => startBot().catch((e) => console.error('startBot:', e.message)), 15000)
+        return
+      }
+      // normal logo após parear: reinicia na hora
+      if (code === DisconnectReason.restartRequired) {
+        retry = 0
+        setTimeout(() => startBot().catch((e) => console.error('startBot:', e.message)), 500)
+        return
+      }
+      // qualquer outro erro: espera com backoff (3s, 6s, 12s ... até 60s)
+      retry++
+      const wait = Math.min(60000, 3000 * Math.pow(2, Math.min(retry - 1, 5)))
+      console.log(`[wa] reconectando em ${wait / 1000}s (tentativa ${retry})`)
+      setTimeout(() => startBot().catch((e) => console.error('startBot:', e.message)), wait)
     }
   })
+
 
   sock.ev.on('messages.upsert', async (m) => {
     const msg = m.messages[0]
@@ -169,4 +225,19 @@ async function startBot() {
   })
 }
 
-startBot()
+
+async function boot() {
+  // Defina RESET_AUTH=1 no Railway para apagar a sessão e gerar novo código.
+  // Depois de parear, REMOVA essa variável.
+  if (process.env.RESET_AUTH === '1') wipeAuth('RESET_AUTH=1')
+
+  try {
+    await ensureArbyData()
+    console.log('✅ Dados de Arbitragem/Incursões prontos.')
+  } catch (e) {
+    console.error('Aviso dados locais:', e.message)
+  }
+  await startBot()
+}
+
+boot().catch((e) => console.error('boot:', e))
