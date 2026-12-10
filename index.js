@@ -34,6 +34,7 @@ require('./src/commands/admin')
 
 let globalSock = null
 let retry = 0
+let pairFails = 0 // pareamentos seguidos que expiraram sem concluir
 
 // Marcador: existe enquanto um pareamento foi iniciado e ainda não concluiu.
 // Se o processo reiniciar com ele presente, a sessão é lixo -> apaga e gera código novo.
@@ -77,32 +78,35 @@ async function startBot() {
   }
 
   const sock = makeWASocket(opts)
-  let lastPairAt = 0       // por socket (antes era global e bloqueava o código novo)
+  let pairRequested = false // 1 código por socket: pedir outro invalida o anterior
   let pairingPending = false
   globalSock = sock
   setGlobalSock(sock)
   sock.ev.on('creds.update', auth.saveCreds)
 
   sock.ev.on('connection.update', async (update) => {
-    // gera um código novo a cada ~60s enquanto não estiver pareado
-    if (update.qr && !sock.authState.creds.registered && Date.now() - lastPairAt > 60000) {
-      lastPairAt = Date.now()
+    // pede UM código por socket (o código vale enquanto a conexão viver, ~2 min).
+    // Quando a conexão cai, o bot reabre e gera outro automaticamente.
+    if (update.qr && !sock.authState.creds.registered && !pairRequested) {
+      pairRequested = true
       try {
-        const code = await sock.requestPairingCode(env.BOT_PHONE)
+        const phone = String(env.BOT_PHONE || '').replace(/\D/g, '') // só dígitos, com DDI
+        const code = await sock.requestPairingCode(phone)
         pairingPending = true
         setPending(true)
         console.log('\n==============================')
         console.log('CÓDIGO DE PAREAMENTO:', code)
-        console.log('(número:', env.BOT_PHONE + ' — válido por ~1 min, sempre use o MAIS RECENTE)')
+        console.log('(número:', phone + ' — o código vale ~2 min; digite ele INTEIRO, sem pedir outro)')
         console.log('==============================\n')
       } catch (e) {
-        lastPairAt = 0
+        pairRequested = false
         console.error('[pairing] falhou ao pedir código:', e.message)
       }
     }
 
     if (update.connection === 'open') {
       retry = 0
+      pairFails = 0
       pairingPending = false
       setPending(false)
       console.log('✅ Bot conectado!')
@@ -148,7 +152,16 @@ async function startBot() {
         setPending(false)
         wipeAuth('pareamento expirou')
         retry = 0
-        setTimeout(() => startBot().catch((e) => console.error('startBot:', e.message)), 3000)
+        pairFails++
+        // Sem ninguém digitando, o bot gerava código novo pra sempre. Muitos pedidos seguidos
+        // podem fazer o WhatsApp restringir o número por um tempo -> pausa longa após 4 falhas.
+        let waitPair = 3000
+        if (pairFails >= 4) {
+          waitPair = 30 * 60 * 1000
+          pairFails = 0
+          console.warn('⏸️ [pairing] 4 códigos expirados seguidos — pausando 30 min para não levar bloqueio do WhatsApp. Reinicie o deploy quando for digitar o código.')
+        }
+        setTimeout(() => startBot().catch((e) => console.error('startBot:', e.message)), waitPair)
         return
       }
 
