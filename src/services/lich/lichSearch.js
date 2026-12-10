@@ -3,7 +3,7 @@
 // Sempre filtra de novo localmente (elemento, efêmera, dano, quirk, preço), então o resultado
 // fica correto mesmo que a API ignore algum parâmetro.
 
-const axios = require('axios')
+const { wfmGet } = require('../wfm/http')
 const { prettify, normKey, quirkDisplayName } = require('./lichData')
 
 const SEARCH_URL = 'https://api.warframe.market/v1/auctions/search'
@@ -70,9 +70,10 @@ async function searchLichAuctions(f) {
 
   let raw = []
   try {
-    const res = await axios.get(SEARCH_URL, { timeout: 20000, headers: HEADERS, params })
+    const res = await wfmGet(SEARCH_URL, { timeout: 20000, headers: HEADERS, params })
     raw = (res.data && res.data.payload && res.data.payload.auctions) || []
   } catch (e) {
+    if (e.wfmCooldown) return { auctions: [], total: 0, error: 'cooldown', cooldown: true }
     const status = (e.response && e.response.status) || null
     if (status === 429) {
       const retry = Number(e.response.headers && e.response.headers['retry-after'])

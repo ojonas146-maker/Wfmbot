@@ -389,6 +389,7 @@ async function checkLichAlerts(sock) {
       kind: a0.kind, weapon: a0.weapon || undefined, element: a0.element || undefined,
       ephemera: a0.ephemera == null ? undefined : a0.ephemera, sortBy: 'price_asc'
     })
+    if (r.cooldown) { console.log('🧬 lich: WFM em cooldown — encerrando ciclo'); break }
     if (r.error) {
       console.error('lich check ' + key + ':', r.error)
       await sleep(1500)

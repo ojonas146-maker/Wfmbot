@@ -3,6 +3,7 @@
 // checagem periódica, dedupe (riven_seen) e !grade (análise de 1 leilão).
 const fs = require('fs')
 const axios = require('axios')
+const { wfmGet } = require('../wfm/http')
 const { RIVEN_ALERTS_FILE, RIVEN_SEEN_FILE } = require('../../config/env')
 const envCfg = require('../../config/env')
 const { jidToNumber } = require('../../utils/text')
@@ -617,7 +618,7 @@ function extractAuctionId(input) {
 }
 
 async function fetchAuctionById(id) {
-  const res = await axios.get('https://api.warframe.market/v1/auctions/entry/' + id, {
+  const res = await wfmGet('https://api.warframe.market/v1/auctions/entry/' + id, {
     timeout: 20000,
     headers: {
       Platform: 'pc', Language: 'en', Accept: 'application/json',

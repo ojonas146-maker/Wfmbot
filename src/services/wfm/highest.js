@@ -1,7 +1,7 @@
 // src/services/wfm/highest.js
 // Ranking "Highest" de preços por categoria (prime sets, mods, arcanes, relíquias...).
 const fs = require('fs')
-const axios = require('axios')
+const { wfmGet, isBlocked } = require('./http')
 const {
   HIGHEST_CACHE_FILE, HIGHEST_CATALOG_TTL, HIGHEST_PRICE_TTL,
   HIGHEST_STATS_TTL, HIGHEST_REQUEST_DELAY
@@ -10,6 +10,17 @@ const { HIGHEST_CATEGORIES } = require('../../config/constants')
 const { WFM_HEADERS } = require('./client')
 
 let highestLock = false
+let highestErrStreak = 0
+let highestRetryTimer = null
+const HIGHEST_MAX_ERR_STREAK = 8
+
+function pauseIfBlocked() {
+  if (isBlocked() || highestErrStreak >= HIGHEST_MAX_ERR_STREAK) {
+    const e = new Error('highest pausado')
+    e.name = 'HighestPause'
+    throw e
+  }
+}
 
 function loadHighestCache() {
   const empty = { catalog: null, prices: {}, stats: {}, updated: null }
@@ -50,7 +61,7 @@ async function fetchHighestCatalog() {
   for (const url of urls) {
     try {
       console.log('📦 Highest: tentando catálogo ' + url)
-      const res = await axios.get(url, { timeout: 45000, headers: WFM_HEADERS })
+      const res = await wfmGet(url, { timeout: 45000, headers: WFM_HEADERS }, { low: true })
       let raw = []
       if (res.data && res.data.data && Array.isArray(res.data.data)) raw = res.data.data
       else if (res.data && res.data.payload && Array.isArray(res.data.payload.items)) raw = res.data.payload.items
@@ -174,32 +185,37 @@ async function fetchHighestPrice(slug, rank) {
   try {
     let url = 'https://api.warframe.market/v2/orders/item/' + slug + '/top'
     if (rank !== undefined && rank !== null && rank !== 'max') url += '?rank=' + rank
-    const res = await axios.get(url, { timeout: 15000, headers: WFM_HEADERS })
+    const res = await wfmGet(url, { timeout: 15000, headers: WFM_HEADERS }, { low: true })
     const sell = (res.data && res.data.data && res.data.data.sell) ? res.data.data.sell : []
     if (!sell.length) return null
     const ingame = sell.filter((o) => o.user && o.user.status === 'ingame')
     const pool = ingame.length ? ingame : sell
     let min = Infinity
     for (const o of pool) if (o.platinum != null && o.platinum < min) min = o.platinum
+    highestErrStreak = 0
     return min === Infinity ? null : min
   } catch (e) {
-    if (e.response && (e.response.status === 429 || e.response.status === 403)) {
-      console.error('Highest: rate limit em ' + slug)
-    }
+    // 404 = item sem página de ordens (normal). Qualquer outra falha conta pro "pause".
+    const st = e.response && e.response.status
+    if (st === 404) { highestErrStreak = 0; return null }
+    highestErrStreak++
     return null
   }
 }
 
 async function fetchHighestStats(slug) {
   try {
-    const res = await axios.get('https://api.warframe.market/v1/items/' + slug + '/statistics', { timeout: 15000, headers: WFM_HEADERS })
+    const res = await wfmGet('https://api.warframe.market/v1/items/' + slug + '/statistics', { timeout: 15000, headers: WFM_HEADERS }, { low: true })
     const payload = res.data && res.data.payload ? res.data.payload : {}
     const closed = payload.statistics_closed || {}
     let vol48 = 0, vol90 = 0
     for (const r of closed['48hours'] || []) vol48 += (r.volume || 0)
     for (const r of closed['90days'] || []) vol90 += (r.volume || 0)
+    highestErrStreak = 0
     return { vol48h: vol48, vol90d: vol90 }
   } catch (e) {
+    const st = e.response && e.response.status
+    if (st !== 404) highestErrStreak++
     return null
   }
 }
@@ -265,7 +281,7 @@ async function runHighestUpdater() {
       if (!items.length) { console.log('⏭️ Highest: ' + cat + ' vazia, pulando'); continue }
 
       const priceEntry = cache.prices[cat] || { lastUpdate: 0, items: [] }
-      if (priceEntry.items && priceEntry.items.length && (Date.now() - priceEntry.lastUpdate < HIGHEST_PRICE_TTL)) {
+      if (!priceEntry.partial && priceEntry.items && priceEntry.items.length && (Date.now() - priceEntry.lastUpdate < HIGHEST_PRICE_TTL)) {
         console.log('⏭️ Highest: ' + cat + ' ainda fresco (' + priceEntry.items.length + ' itens), pulando')
         continue
       }
@@ -274,6 +290,14 @@ async function runHighestUpdater() {
       const prices = []
       const catCfg = HIGHEST_CATEGORIES[Object.keys(HIGHEST_CATEGORIES).find((k) => HIGHEST_CATEGORIES[k].id === cat)]
       for (let i = 0; i < items.length; i++) {
+        try { pauseIfBlocked() } catch (pe) {
+          // guarda o que já foi coletado desta categoria antes de pausar
+          if (prices.length) {
+            cache.prices[cat] = { lastUpdate: Date.now(), items: prices.slice().sort((a, b) => b.price - a.price), partial: true }
+            saveHighestCache(cache)
+          }
+          throw pe
+        }
         const item = items[i]
         const rank = catCfg && catCfg.rank === 'max' ? item.maxRank : (catCfg ? catCfg.rank : undefined)
         const price = await fetchHighestPrice(item.slug, rank)
@@ -294,6 +318,7 @@ async function runHighestUpdater() {
 
       const top100 = prices.slice(0, 100)
       for (const item of top100) {
+        pauseIfBlocked()
         const statsEntry = cache.stats[item.slug]
         if (statsEntry && (Date.now() - statsEntry.lastUpdate) < HIGHEST_STATS_TTL) continue
         const stats = await fetchHighestStats(item.slug)
@@ -305,7 +330,18 @@ async function runHighestUpdater() {
     }
     console.log('✅ Highest: atualização completa')
   } catch (e) {
-    console.error('Erro no updater Highest:', e.message)
+    if (e && e.name === 'HighestPause') {
+      console.warn('⏸️ Highest: pausado (WFM em cooldown ou muitos erros seguidos). Tenta de novo em 20 min.')
+      highestErrStreak = 0
+      if (highestRetryTimer) clearTimeout(highestRetryTimer)
+      highestRetryTimer = setTimeout(() => {
+        highestRetryTimer = null
+        runHighestUpdater().catch((err) => console.error('Highest retry:', err.message))
+      }, 20 * 60 * 1000)
+      if (highestRetryTimer.unref) highestRetryTimer.unref()
+    } else {
+      console.error('Erro no updater Highest:', e.message)
+    }
   } finally {
     highestLock = false
   }

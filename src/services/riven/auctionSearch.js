@@ -4,11 +4,14 @@
 const axios = require('axios')
 const { RIVEN_AUCTIONS_URL } = require('../../config/env')
 const { sleep } = require('../../utils/time')
+const { wfmGet, isBlocked } = require('../wfm/http')
 
 let riven429Until = 0
 
 async function searchRivenAuctions(weapon, positiveStats, opts) {
   opts = opts || {}
+
+  if (isBlocked()) return [] // cooldown global do WFM (403/429): nem tenta
 
   const now = Date.now()
   if (now < riven429Until) {
@@ -27,7 +30,7 @@ async function searchRivenAuctions(weapon, positiveStats, opts) {
       params.positive_stats = positiveStats.join(',')
     }
 
-    const res = await axios.get(RIVEN_AUCTIONS_URL, {
+    const res = await wfmGet(RIVEN_AUCTIONS_URL, {
       timeout: 20000,
       headers: {
         Platform: 'pc',
@@ -42,6 +45,7 @@ async function searchRivenAuctions(weapon, positiveStats, opts) {
     })
     return (res.data && res.data.payload && res.data.payload.auctions) || []
   } catch (e) {
+    if (e.wfmCooldown) return []
     const status = (e.response && e.response.status) || null
     const msg = e.message || ''
 
@@ -70,23 +74,23 @@ async function searchRivenAuctionsBroad(weapon, positiveStats) {
     }
   }
 
-  if (Date.now() < riven429Until) {
-    console.log('⏳ broad search pulado (cooldown 429 ativo)')
+  if (Date.now() < riven429Until || isBlocked()) {
+    console.log('⏳ broad search pulado (cooldown ativo)')
     return []
   }
 
   add(await searchRivenAuctions(weapon, positiveStats, { sortBy: 'price_asc' }))
-  if (Date.now() < riven429Until) return out
+  if (Date.now() < riven429Until || isBlocked()) return out
 
   if (positiveStats && positiveStats.length >= 2) {
     await sleep(800)
-    if (Date.now() < riven429Until) return out
+    if (Date.now() < riven429Until || isBlocked()) return out
     add(await searchRivenAuctions(weapon, [positiveStats[0]], { sortBy: 'price_asc' }))
 
-    if (Date.now() < riven429Until) return out
+    if (Date.now() < riven429Until || isBlocked()) return out
     try {
       await sleep(800)
-      if (Date.now() < riven429Until) return out
+      if (Date.now() < riven429Until || isBlocked()) return out
       add(await searchRivenAuctions(weapon, positiveStats, { sortBy: 'created' }))
     } catch (e) {}
   }
@@ -94,7 +98,7 @@ async function searchRivenAuctionsBroad(weapon, positiveStats) {
 }
 
 function isIn429Cooldown() {
-  return Date.now() < riven429Until
+  return Date.now() < riven429Until || isBlocked()
 }
 
 module.exports = { searchRivenAuctions, searchRivenAuctionsBroad, isIn429Cooldown }

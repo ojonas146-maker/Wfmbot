@@ -1,6 +1,6 @@
 // src/services/wfm/client.js
 // Cliente REST básico do warframe.market: resolução de itens, ordens, preços.
-const axios = require('axios')
+const { wfmGet } = require('./http')
 const { toSlug } = require('../../utils/text')
 
 const headers = {
@@ -23,13 +23,22 @@ const WFM_HEADERS = {
 // true quando a última resolução falhou por erro/limite da API (e não porque o item não existe)
 const lookupState = { transient: false }
 
+const _itemCache = new Map() // slug -> { at, item|null }
+const ITEM_TTL_OK = 6 * 60 * 60 * 1000
+const ITEM_TTL_404 = 30 * 60 * 1000
+
 async function getItemInfo(slug) {
+  const c = _itemCache.get(slug)
+  if (c && Date.now() - c.at < (c.item ? ITEM_TTL_OK : ITEM_TTL_404)) return c.item
   try {
-    const res = await axios.get('https://api.warframe.market/v2/item/' + slug, { headers, timeout: 10000 })
-    return res.data && res.data.data ? res.data.data : null
+    const res = await wfmGet('https://api.warframe.market/v2/item/' + slug, { headers, timeout: 10000 })
+    const item = res.data && res.data.data ? res.data.data : null
+    _itemCache.set(slug, { at: Date.now(), item })
+    return item
   } catch (e) {
     const st = e.response && e.response.status
-    if (st !== 404) lookupState.transient = true // 429, 5xx, timeout, rede...
+    if (st === 404) _itemCache.set(slug, { at: Date.now(), item: null })
+    else lookupState.transient = true // 403/429/cooldown, 5xx, timeout, rede... (não cacheia)
     return null
   }
 }
@@ -42,7 +51,7 @@ const CATALOG_TTL = 60 * 60 * 1000
 async function loadItemsCatalog() {
   if (_catalog && Date.now() - _catalogAt < CATALOG_TTL) return _catalog
   try {
-    const res = await axios.get('https://api.warframe.market/v2/items', { headers, timeout: 20000 })
+    const res = await wfmGet('https://api.warframe.market/v2/items', { headers, timeout: 20000 })
     const list = (res.data && res.data.data) || []
     if (list.length) {
       _catalog = list.map((it) => ({
@@ -142,14 +151,22 @@ async function resolveItemSmart(raw) {
   return null
 }
 
+const _topCache = new Map() // url -> { at, val }
+const TOP_TTL = 30 * 1000
+
 async function getTopOrders(slug, rank) {
   try {
     let url = 'https://api.warframe.market/v2/orders/item/' + slug + '/top'
     if (rank !== undefined && rank !== null) url += '?rank=' + rank
-    const res = await axios.get(url, { headers, timeout: 10000 })
+    const hit = _topCache.get(url)
+    if (hit && Date.now() - hit.at < TOP_TTL) return hit.val
+    const res = await wfmGet(url, { headers, timeout: 10000 })
     const sell = (res.data && res.data.data && res.data.data.sell) ? res.data.data.sell : []
     const buy = (res.data && res.data.data && res.data.data.buy) ? res.data.data.buy : []
-    return { sell, buy }
+    const val = { sell, buy }
+    _topCache.set(url, { at: Date.now(), val })
+    if (_topCache.size > 500) _topCache.clear()
+    return val
   } catch (e) {
     return { sell: [], buy: [] }
   }
@@ -187,7 +204,7 @@ async function getAveragePrice(itemName) {
     // ===== Volume de vendas (90d / 48h) — inline, sem dependência externa =====
     let salesStats = null
     try {
-      const statsRes = await axios.get(
+      const statsRes = await wfmGet(
         'https://api.warframe.market/v1/items/' + slug + '/statistics',
         {
           timeout: 15000,
@@ -253,12 +270,12 @@ async function getAveragePrice(itemName) {
 async function getProfile(username) {
   try {
     const slug = toSlug(username)
-    const res = await axios.get('https://api.warframe.market/v2/user/' + slug, { headers, timeout: 10000 })
+    const res = await wfmGet('https://api.warframe.market/v2/user/' + slug, { headers, timeout: 10000 })
     const user = res.data && res.data.data ? res.data.data : null
     if (!user) return '❌ Jogador "' + username + '" não encontrado.'
     let sellCount = 0, buyCount = 0
     try {
-      const ordersRes = await axios.get('https://api.warframe.market/v2/orders/user/' + slug, { headers, timeout: 10000 })
+      const ordersRes = await wfmGet('https://api.warframe.market/v2/orders/user/' + slug, { headers, timeout: 10000 })
       const orders = ordersRes.data && ordersRes.data.data ? ordersRes.data.data : []
       for (const o of orders) {
         if (o.type === 'sell') sellCount++
@@ -267,7 +284,7 @@ async function getProfile(username) {
     } catch (e) {}
     let achievementsText = 'Nenhum'
     try {
-      const achRes = await axios.get('https://api.warframe.market/v2/achievements/user/' + slug, { headers, timeout: 10000 })
+      const achRes = await wfmGet('https://api.warframe.market/v2/achievements/user/' + slug, { headers, timeout: 10000 })
       const achs = achRes.data && achRes.data.data ? achRes.data.data : []
       if (achs.length > 0) {
         achievementsText = achs.map((a) => (a.i18n && a.i18n.en && a.i18n.en.name) ? a.i18n.en.name : (a.slug || 'Achievement')).join(', ')
@@ -329,11 +346,11 @@ async function getSetPrice(setName) {
     const setSlug = slug + '_set'
     let data = null
     try {
-      const res = await axios.get('https://api.warframe.market/v2/item/' + setSlug + '/set', { headers, timeout: 10000 })
+      const res = await wfmGet('https://api.warframe.market/v2/item/' + setSlug + '/set', { headers, timeout: 10000 })
       data = res.data && res.data.data ? res.data.data : null
     } catch (e) {
       try {
-        const res2 = await axios.get('https://api.warframe.market/v2/item/' + toSlug(setName) + '/set', { headers, timeout: 10000 })
+        const res2 = await wfmGet('https://api.warframe.market/v2/item/' + toSlug(setName) + '/set', { headers, timeout: 10000 })
         data = res2.data && res2.data.data ? res2.data.data : null
       } catch (e2) {}
     }
@@ -376,7 +393,7 @@ async function getSetPrice(setName) {
 async function getRelic(relicName) {
   try {
     const slug = toSlug(relicName)
-    const res = await axios.get('https://api.warframe.market/v1/items/' + slug, { headers, timeout: 10000 })
+    const res = await wfmGet('https://api.warframe.market/v1/items/' + slug, { headers, timeout: 10000 })
     const payload = res.data && res.data.payload ? res.data.payload : null
     if (!payload || !payload.item) return '❌ Relíquia "' + relicName + '" não encontrada.'
     const item = payload.item

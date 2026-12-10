@@ -4,6 +4,7 @@
 
 
 const fs = require('fs')
+const path = require('path')
 const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys')
 const pino = require('pino')
 
@@ -33,7 +34,16 @@ require('./src/commands/admin')
 
 let globalSock = null
 let retry = 0
-let lastPairAt = 0
+
+// Marcador: existe enquanto um pareamento foi iniciado e ainda não concluiu.
+// Se o processo reiniciar com ele presente, a sessão é lixo -> apaga e gera código novo.
+const PENDING_FILE = path.join(env.DATA_ROOT, 'pairing_pending')
+function setPending(v) {
+  try {
+    if (v) fs.writeFileSync(PENDING_FILE, String(Date.now()))
+    else fs.rmSync(PENDING_FILE, { force: true })
+  } catch (e) {}
+}
 
 function wipeAuth(why) {
   try {
@@ -67,18 +77,23 @@ async function startBot() {
   }
 
   const sock = makeWASocket(opts)
+  let lastPairAt = 0       // por socket (antes era global e bloqueava o código novo)
+  let pairingPending = false
   globalSock = sock
   setGlobalSock(sock)
   sock.ev.on('creds.update', auth.saveCreds)
 
   sock.ev.on('connection.update', async (update) => {
-    if (update.qr && !sock.authState.creds.registered && Date.now() - lastPairAt > 120000) {
+    // gera um código novo a cada ~60s enquanto não estiver pareado
+    if (update.qr && !sock.authState.creds.registered && Date.now() - lastPairAt > 60000) {
       lastPairAt = Date.now()
       try {
         const code = await sock.requestPairingCode(env.BOT_PHONE)
+        pairingPending = true
+        setPending(true)
         console.log('\n==============================')
         console.log('CÓDIGO DE PAREAMENTO:', code)
-        console.log('(número:', env.BOT_PHONE + ')')
+        console.log('(número:', env.BOT_PHONE + ' — válido por ~1 min, sempre use o MAIS RECENTE)')
         console.log('==============================\n')
       } catch (e) {
         lastPairAt = 0
@@ -88,6 +103,8 @@ async function startBot() {
 
     if (update.connection === 'open') {
       retry = 0
+      pairingPending = false
+      setPending(false)
       console.log('✅ Bot conectado!')
 
       if (!global.wfmWsInit) {
@@ -102,36 +119,38 @@ async function startBot() {
           }
         }, env.CHECK_INTERVAL_MS)
 
-        // Primeira passagem em 30s (sem steal, pra não sobrecarregar logo no boot)
+        // Primeira passagem em 30s — pelo scheduler (com trava e cadência), não chamando
+        // cada check solto como antes (isso rodava em paralelo com o ciclo normal).
         setTimeout(() => {
-          if (!globalSock) return
-          const { checkAlerts } = require('./src/services/wfm/priceAlerts')
-          const { checkInvasionAlerts } = require('./src/services/worldstate/invasions')
-          const { checkRivenAlerts } = require('./src/services/riven/alerts')
-          checkAlerts(globalSock).catch(() => {})
-          setTimeout(() => { if (globalSock) checkInvasionAlerts(globalSock).catch(() => {}) }, 2000)
-          setTimeout(() => { if (globalSock) checkRivenAlerts(globalSock).catch(() => {}) }, 4000)
+          if (globalSock) runAllChecks(globalSock).catch((e) => console.error('runAllChecks (1ª):', e.message))
         }, 30000)
-
-        // Steal detector: primeira passagem após 3 min
-        setTimeout(() => {
-          if (globalSock) {
-            const { checkRivenSteals } = require('./src/services/riven/steal')
-            checkRivenSteals(globalSock).catch((e) => console.error('steal first:', e.message))
-          }
-        }, 180000)
       }
 
-      // Atualizador do Highest em segundo plano
-      setTimeout(() => {
-        runHighestUpdater().catch((e) => console.error('Highest updater:', e.message))
-      }, 60000)
+      // Highest em segundo plano: UMA vez por processo (antes rodava a cada reconexão) e só
+      // 5 min depois do boot, pra não competir com os snipes logo na partida.
+      if (!global.highestStarted) {
+        global.highestStarted = true
+        setTimeout(() => {
+          runHighestUpdater().catch((e) => console.error('Highest updater:', e.message))
+        }, 5 * 60 * 1000)
+      }
     }
 
     if (update.connection === 'close') {
       const err = update.lastDisconnect && update.lastDisconnect.error
       const code = err && err.output && err.output.statusCode
       console.log(`[wa] conexão fechada. code=${code} msg=${err && err.message}`)
+
+      // pareamento começou mas expirou/não concluiu: apaga a sessão pela metade
+      // e gera código novo (515 = pareou com sucesso, não apagar!)
+      if (pairingPending && code !== DisconnectReason.restartRequired) {
+        pairingPending = false
+        setPending(false)
+        wipeAuth('pareamento expirou')
+        retry = 0
+        setTimeout(() => startBot().catch((e) => console.error('startBot:', e.message)), 3000)
+        return
+      }
 
       // sessão inválida/deslogada: apaga e gera novo código de pareamento
       if (code === DisconnectReason.loggedOut || code === DisconnectReason.badSession) {
@@ -230,6 +249,11 @@ async function boot() {
   // Defina RESET_AUTH=1 no Railway para apagar a sessão e gerar novo código.
   // Depois de parear, REMOVA essa variável.
   if (process.env.RESET_AUTH === '1') wipeAuth('RESET_AUTH=1')
+  // processo reiniciou no meio de um pareamento que não terminou
+  if (fs.existsSync(PENDING_FILE)) {
+    wipeAuth('pareamento anterior não concluído')
+    setPending(false)
+  }
 
   try {
     await ensureArbyData()

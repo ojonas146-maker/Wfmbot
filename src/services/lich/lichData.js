@@ -8,7 +8,7 @@
 
 const fs = require('fs')
 const path = require('path')
-const axios = require('axios')
+const { wfmGet } = require('../wfm/http')
 
 const API = 'https://api.warframe.market/v1'
 const API_V2 = 'https://api.warframe.market/v2'
@@ -149,7 +149,7 @@ async function fetchList(kind, what) {
   const errors = []
   for (const base of [API_V2, API]) {
     try {
-      const res = await axios.get(base + '/' + kind + '/' + what, { timeout: 20000, headers: HEADERS })
+      const res = await wfmGet(base + '/' + kind + '/' + what, { timeout: 20000, headers: HEADERS })
       const body = res.data || {}
       const list = Array.isArray(body.data) ? body.data : firstArray(body.payload, what)
       if (list && list.length) return { raw: body, list, version: base === API_V2 ? 'v2' : 'v1' }

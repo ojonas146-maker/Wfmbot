@@ -4,7 +4,7 @@
 //    (arcanes/mods: rank 0 e rank máximo). Resposta instantânea, sem rede.
 // 2) Só o que faltar é buscado ao vivo (poucos pedidos por comando) e guardado em memória.
 
-const axios = require('axios')
+const { wfmGet } = require('../wfm/http')
 const { loadHighestCache } = require('../wfm/highest')
 const { WFM_HEADERS } = require('../wfm/client')
 
@@ -51,7 +51,7 @@ async function fetchPrice(slug, rank) {
   try {
     let url = 'https://api.warframe.market/v2/orders/item/' + slug + '/top'
     if (rank !== undefined && rank !== null) url += '?rank=' + rank
-    const res = await axios.get(url, { timeout: 12000, headers: WFM_HEADERS })
+    const res = await wfmGet(url, { timeout: 12000, headers: WFM_HEADERS })
     const sell = (res.data && res.data.data && res.data.data.sell) || []
     const ok = sell.filter((o) => o && o.platinum > 0)
     if (!ok.length) return null

@@ -68,10 +68,12 @@ module.exports = {
   STEAL_MIN_DISCOUNT: 0.55,
   STEAL_MIN_MEDIAN: 800,
 
-  HIGHEST_CATALOG_TTL: 6 * 60 * 60 * 1000,
-  HIGHEST_PRICE_TTL: 30 * 60 * 1000,
-  HIGHEST_STATS_TTL: 60 * 60 * 1000,
-  HIGHEST_REQUEST_DELAY: 600,
+  // Highest: cache agora fica no volume (/data) e sobrevive a deploys, então não precisa re-varrer
+  // milhares de itens toda hora. (A pausa entre requisições é feita pelo wfm/http.js — fila baixa.)
+  HIGHEST_CATALOG_TTL: 12 * 60 * 60 * 1000,
+  HIGHEST_PRICE_TTL: 6 * 60 * 60 * 1000,
+  HIGHEST_STATS_TTL: 24 * 60 * 60 * 1000,
+  HIGHEST_REQUEST_DELAY: 100,
   HIGHEST_BATCH_SIZE: 20
 }
 

@@ -1,39 +1,86 @@
 // src/jobs/scheduler.js
-// Orquestra os checks periódicos (alertas de preço, invasão, riven, steal),
-// respeitando o pause do admin e serializando as chamadas (não roda em paralelo).
+// Orquestra os checks periódicos. Regras:
+//  - nunca roda dois ciclos ao mesmo tempo (antes, se um ciclo passava de 60s, o próximo empilhava);
+//  - cada tarefa tem a sua cadência (antes TUDO rodava a cada 60s, inclusive o steal que varre 10 armas);
+//  - se o WFM está em cooldown (403/429), os checks que dependem dele são pulados.
 const { sleep } = require('../utils/time')
 const { adminState } = require('../core/adminState')
+const { isBlocked, blockedForMs } = require('../services/wfm/http')
 const { checkAlerts } = require('../services/wfm/priceAlerts')
 const { checkInvasionAlerts } = require('../services/worldstate/invasions')
 const { checkRivenAlerts } = require('../services/riven/alerts')
 const { checkRivenSteals } = require('../services/riven/steal')
 const { checkLichAlerts } = require('../services/lich/lichAlerts')
 
+// cadência mínima de cada tarefa (o scheduler "bate" a cada CHECK_INTERVAL_MS = 60s)
+const EVERY_MS = {
+  prices: 5 * 60 * 1000,   // alerta de preço (a mensagem do bot promete 5 min)
+  invasions: 60 * 1000,    // não usa WFM
+  riven: 60 * 1000,        // snipe de riven
+  lich: 60 * 1000,         // snipe de kuva/tenet
+  steal: 10 * 60 * 1000    // varre ~10 armas -> o mais pesado, não precisa ser a cada minuto
+}
+const TOLERANCE_MS = 5000
+const lastRun = {
+  prices: 0, invasions: 0, riven: 0, lich: 0,
+  steal: Date.now() - (EVERY_MS.steal - 3 * 60 * 1000) // 1º steal ~3 min após o boot (como antes)
+}
+
+let running = false
+
+function due(name) {
+  return Date.now() - lastRun[name] >= EVERY_MS[name] - TOLERANCE_MS
+}
+
 async function runAllChecks(sock) {
   if (adminState.alertsPaused) {
     console.log('⏸ Checks pausados pelo admin — pulando')
     return
   }
+  if (running) {
+    console.log('⏳ ciclo anterior ainda em execução — pulando este')
+    return
+  }
+  running = true
   try {
     adminState.lastCheckAt = Date.now()
     adminState.lastCheckError = null
+    const wfmDown = isBlocked()
+    if (wfmDown) console.log('⛔ WFM em cooldown (' + Math.ceil(blockedForMs() / 1000) + 's) — pulando checks que usam o market')
 
-    try { await checkAlerts(sock) } catch (e) { console.error('checkAlerts:', e.message) }
-    await sleep(2000)
+    if (!wfmDown && due('prices')) {
+      lastRun.prices = Date.now()
+      try { await checkAlerts(sock) } catch (e) { console.error('checkAlerts:', e.message) }
+      await sleep(1000)
+    }
 
-    try { await checkInvasionAlerts(sock) } catch (e) { console.error('checkInvasionAlerts:', e.message) }
-    await sleep(2000)
+    if (due('invasions')) {
+      lastRun.invasions = Date.now()
+      try { await checkInvasionAlerts(sock) } catch (e) { console.error('checkInvasionAlerts:', e.message) }
+      await sleep(1000)
+    }
 
-    try { await checkRivenAlerts(sock) } catch (e) { console.error('checkRivenAlerts:', e.message) }
-    await sleep(2000)
+    if (!wfmDown && due('riven')) {
+      lastRun.riven = Date.now()
+      try { await checkRivenAlerts(sock) } catch (e) { console.error('checkRivenAlerts:', e.message) }
+      await sleep(1000)
+    }
 
-    try { await checkRivenSteals(sock) } catch (e) { console.error('checkRivenSteals:', e.message) }
-    await sleep(2000)
+    if (!wfmDown && due('lich')) {
+      lastRun.lich = Date.now()
+      try { await checkLichAlerts(sock) } catch (e) { console.error('checkLichAlerts:', e.message) }
+      await sleep(1000)
+    }
 
-    try { await checkLichAlerts(sock) } catch (e) { console.error('checkLichAlerts:', e.message) }
+    if (!isBlocked() && due('steal')) {
+      lastRun.steal = Date.now()
+      try { await checkRivenSteals(sock) } catch (e) { console.error('checkRivenSteals:', e.message) }
+    }
   } catch (e) {
     adminState.lastCheckError = e.message
     console.error('runAllChecks:', e.message)
+  } finally {
+    running = false
   }
 }
 
