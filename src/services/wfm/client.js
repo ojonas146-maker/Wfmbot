@@ -391,25 +391,38 @@ async function getSetPrice(setName) {
 }
 
 async function getRelic(relicName) {
-  try {
-    const slug = toSlug(relicName)
-    const res = await wfmGet('https://api.warframe.market/v1/items/' + slug, { headers, timeout: 10000 })
-    const payload = res.data && res.data.payload ? res.data.payload : null
-    if (!payload || !payload.item) return '❌ Relíquia "' + relicName + '" não encontrada.'
-    const item = payload.item
-    const name = (item.en && item.en.item_name) ? item.en.item_name : relicName
-    let reply = '📦 *' + name + '*\n\n'
-    const drops = item.items_in_set || []
-    for (const d of drops) {
-      const dName = (d.en && d.en.item_name) ? d.en.item_name : (d.url_name || '')
-      const rarity = d.rarity || '?'
-      reply += '• ' + dName + ' (' + rarity + ')\n'
+  const base = toSlug(relicName)
+  // No WFM o slug é lith_m3_relic, mas o comando recebe só "lith m3".
+  // Sem o sufixo a API responde 404 e o catch antigo escondia isso como erro genérico.
+  const candidates = base.endsWith('_relic') ? [base] : [base + '_relic', base]
+  let lastErr = null
+  for (const slug of candidates) {
+    try {
+      const res = await wfmGet('https://api.warframe.market/v1/items/' + slug, { headers, timeout: 10000 })
+      const payload = res.data && res.data.payload ? res.data.payload : null
+      if (!payload || !payload.item) continue
+      const item = payload.item
+      const name = (item.en && item.en.item_name) ? item.en.item_name : relicName
+      let reply = '📦 *' + name + '*\n\n'
+      const drops = (item.items_in_set || []).filter((d) => (d.url_name || d.slug) !== slug)
+      for (const d of drops) {
+        const dName = (d.en && d.en.item_name) ? d.en.item_name : (d.url_name || d.slug || '')
+        if (!dName) continue
+        const rarity = d.rarity || '?'
+        reply += '• ' + dName + ' (' + rarity + ')\n'
+      }
+      return drops.length ? reply.trim() : '❌ Sem dados de drop para *' + name + '*.'
+    } catch (err) {
+      lastErr = err
+      const status = err.response && err.response.status
+      console.error('getRelic', slug, status || err.message)
+      if (status !== 404) break // 403/429/timeout: não adianta tentar o outro slug
     }
-    return reply.trim() || '❌ Sem dados de drop.'
-  } catch (err) {
-    console.error(err.message)
-    return '❌ Erro ao buscar relíquia.'
   }
+  if (lastErr && !(lastErr.response && lastErr.response.status === 404)) {
+    return '⚠️ Não consegui consultar a relíquia agora (erro ou limite do warframe.market). Tente de novo em instantes.'
+  }
+  return '❌ Relíquia "' + relicName + '" não encontrada. Ex: !relic lith m3'
 }
 
 module.exports = {
