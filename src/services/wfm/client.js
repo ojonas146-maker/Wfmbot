@@ -410,13 +410,33 @@ async function getRelic(relicName) {
     const radiant = rewards.Radiant || []
     if (!intact.length) return '❌ Sem dados de drop para *' + tier + ' ' + code + '*.'
 
-    let reply = '📦 *' + tier + ' ' + code + ' Relic*\n\n'
+    const priceText = async (slug) => {
+      const orders = await getTopOrders(slug)
+      const stats = calcStatsFromOrders(orders.sell)
+      return stats ? 'Min: *' + stats.min + 'p* | Média: ' + stats.avg + 'p' : 'sem ordens online'
+    }
+    const rewardSlug = (name) => String(name || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
+
+    let reply = '📦 *' + tier + ' ' + code + ' Relic*\n'
+    reply += '💰 Relíquia: ' + await priceText(rewardSlug(tier + ' ' + code + ' relic')) + '\n\n'
     for (const drop of intact) {
       const rad = radiant.find((d) => d.itemName === drop.itemName)
       // A fonte rotula os comuns como "Uncommon"; a chance do Intact é a referência confiável.
       const rarity = drop.chance >= 20 ? 'Common' : drop.chance >= 5 ? 'Uncommon' : 'Rare'
-      reply += '• ' + drop.itemName + ' (' + rarity + ') — ' + drop.chance + '%'
+      reply += '• *' + drop.itemName + '* (' + rarity + ') — ' + drop.chance + '%'
       if (rad) reply += ' → ' + rad.chance + '% radiante'
+      reply += '\n  '
+      if (/forma blueprint/i.test(drop.itemName)) {
+        reply += 'não negociável'
+      } else {
+        let slug = rewardSlug(drop.itemName)
+        let text = await priceText(slug)
+        if (text === 'sem ordens online') {
+          const resolved = await resolveItem(drop.itemName).catch(() => null)
+          if (resolved && resolved.slug !== slug) text = await priceText(resolved.slug)
+        }
+        reply += text
+      }
       reply += '\n'
     }
     return reply.trim()
