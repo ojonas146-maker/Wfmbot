@@ -1,5 +1,6 @@
 // src/services/wfm/client.js
 // Cliente REST básico do warframe.market: resolução de itens, ordens, preços.
+const axios = require('axios')
 const { wfmGet } = require('./http')
 const { toSlug } = require('../../utils/text')
 
@@ -391,38 +392,40 @@ async function getSetPrice(setName) {
 }
 
 async function getRelic(relicName) {
-  const base = toSlug(relicName)
-  // No WFM o slug é lith_m3_relic, mas o comando recebe só "lith m3".
-  // Sem o sufixo a API responde 404 e o catch antigo escondia isso como erro genérico.
-  const candidates = base.endsWith('_relic') ? [base] : [base + '_relic', base]
-  let lastErr = null
-  for (const slug of candidates) {
-    try {
-      const res = await wfmGet('https://api.warframe.market/v1/items/' + slug, { headers, timeout: 10000 })
-      const payload = res.data && res.data.payload ? res.data.payload : null
-      if (!payload || !payload.item) continue
-      const item = payload.item
-      const name = (item.en && item.en.item_name) ? item.en.item_name : relicName
-      let reply = '📦 *' + name + '*\n\n'
-      const drops = (item.items_in_set || []).filter((d) => (d.url_name || d.slug) !== slug)
-      for (const d of drops) {
-        const dName = (d.en && d.en.item_name) ? d.en.item_name : (d.url_name || d.slug || '')
-        if (!dName) continue
-        const rarity = d.rarity || '?'
-        reply += '• ' + dName + ' (' + rarity + ')\n'
-      }
-      return drops.length ? reply.trim() : '❌ Sem dados de drop para *' + name + '*.'
-    } catch (err) {
-      lastErr = err
-      const status = err.response && err.response.status
-      console.error('getRelic', slug, status || err.message)
-      if (status !== 404) break // 403/429/timeout: não adianta tentar o outro slug
+  const parts = String(relicName || '').trim().toLowerCase().replace(/\brelic\b/g, ' ').split(/[^a-z0-9]+/).filter(Boolean)
+  const tiers = { lith: 'Lith', meso: 'Meso', neo: 'Neo', axi: 'Axi', requiem: 'Requiem' }
+  const tier = tiers[parts[0]]
+  const code = parts[1] ? parts[1].toUpperCase() : ''
+  if (!tier || !code) {
+    return '❌ Use o tier e o código da relíquia. Ex: !relic lith m3'
+  }
+
+  // A rota v1/items/{slug} do WFM foi desativada (404 até para lith_m3_relic).
+  // Os drops vêm da tabela oficial parseada pelo WFCD/warframestat.
+  const url = 'https://drops.warframestat.us/data/relics/' + tier + '/' + encodeURIComponent(code) + '.json'
+  try {
+    const res = await axios.get(url, { timeout: 10000, headers: { Accept: 'application/json' } })
+    const rewards = res.data && res.data.rewards ? res.data.rewards : {}
+    const intact = rewards.Intact || []
+    const radiant = rewards.Radiant || []
+    if (!intact.length) return '❌ Sem dados de drop para *' + tier + ' ' + code + '*.'
+
+    let reply = '📦 *' + tier + ' ' + code + ' Relic*\n\n'
+    for (const drop of intact) {
+      const rad = radiant.find((d) => d.itemName === drop.itemName)
+      // A fonte rotula os comuns como "Uncommon"; a chance do Intact é a referência confiável.
+      const rarity = drop.chance >= 20 ? 'Common' : drop.chance >= 5 ? 'Uncommon' : 'Rare'
+      reply += '• ' + drop.itemName + ' (' + rarity + ') — ' + drop.chance + '%'
+      if (rad) reply += ' → ' + rad.chance + '% radiante'
+      reply += '\n'
     }
+    return reply.trim()
+  } catch (err) {
+    const status = err.response && err.response.status
+    console.error('getRelic', tier, code, status || err.message)
+    if (status === 404) return '❌ Relíquia "' + relicName + '" não encontrada. Ex: !relic lith m3'
+    return '⚠️ Não consegui consultar a relíquia agora. Tente de novo em instantes.'
   }
-  if (lastErr && !(lastErr.response && lastErr.response.status === 404)) {
-    return '⚠️ Não consegui consultar a relíquia agora (erro ou limite do warframe.market). Tente de novo em instantes.'
-  }
-  return '❌ Relíquia "' + relicName + '" não encontrada. Ex: !relic lith m3'
 }
 
 module.exports = {
