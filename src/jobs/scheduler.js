@@ -8,6 +8,7 @@ const { adminState } = require('../core/adminState')
 const { isBlocked, blockedForMs } = require('../services/wfm/http')
 const { checkAlerts } = require('../services/wfm/priceAlerts')
 const { checkInvasionAlerts } = require('../services/worldstate/invasions')
+const { checkFornaxSnipeAlerts } = require('../services/worldstate/fornaxSnipe')
 const { checkRivenAlerts } = require('../services/riven/alerts')
 const { checkRivenSteals } = require('../services/riven/steal')
 const { checkLichAlerts } = require('../services/lich/lichAlerts')
@@ -16,13 +17,14 @@ const { checkLichAlerts } = require('../services/lich/lichAlerts')
 const EVERY_MS = {
   prices: 5 * 60 * 1000,   // alerta de preço (a mensagem do bot promete 5 min)
   invasions: 60 * 1000,    // não usa WFM
+  fornax: 60 * 1000,       // worldState oficial, não usa WFM
   riven: 60 * 1000,        // snipe de riven
   lich: 60 * 1000,         // snipe de kuva/tenet
   steal: 10 * 60 * 1000    // varre ~10 armas -> o mais pesado, não precisa ser a cada minuto
 }
 const TOLERANCE_MS = 5000
 const lastRun = {
-  prices: 0, invasions: 0, riven: 0, lich: 0,
+  prices: 0, invasions: 0, fornax: 0, riven: 0, lich: 0,
   steal: Date.now() - (EVERY_MS.steal - 3 * 60 * 1000) // 1º steal ~3 min após o boot (como antes)
 }
 
@@ -47,6 +49,13 @@ async function runAllChecks(sock) {
     adminState.lastCheckError = null
     const wfmDown = isBlocked()
     if (wfmDown) console.log('⛔ WFM em cooldown (' + Math.ceil(blockedForMs() / 1000) + 's) — pulando checks que usam o market')
+
+    // Snipe de fissura primeiro: é sensível a tempo e não depende do Market.
+    if (due('fornax')) {
+      lastRun.fornax = Date.now()
+      try { await checkFornaxSnipeAlerts(sock) } catch (e) { console.error('checkFornaxSnipeAlerts:', e.message) }
+      await sleep(1000)
+    }
 
     if (!wfmDown && due('prices')) {
       lastRun.prices = Date.now()

@@ -2,6 +2,7 @@
 // baro, ressurgência, calendário, descendia, oracle bounties, arby, incursões, drops, acrithis, incarnon.
 const { register } = require('./router')
 const { getFissures, getInterestingFissures } = require('../services/worldstate/fissures')
+const fornaxSnipe = require('../services/worldstate/fornaxSnipe')
 const {
   getInvasionsMessage, toggleInvasionAlert, listInvasionAlerts, deleteInvasionAlert
 } = require('../services/worldstate/invasions')
@@ -25,6 +26,42 @@ register(/^!(fissuras|fissura|fissures)$/i, async ({ sock, from }) => {
 register(/^!(fissfarm|fendas|farmfiss|interesse)$/i, async ({ sock, from }) => {
   await sock.sendMessage(from, { text: '🕳️ Buscando fissuras de interesse...' })
   await sock.sendMessage(from, { text: await getInterestingFissures() })
+})
+
+register(/^!snipefornax(?:\s+(status|off|on))?$/i, async ({ sock, from, senderJid, match }) => {
+  const arg = String(match[1] || '').toLowerCase()
+
+  if (arg === 'status') {
+    await sock.sendMessage(from, { text: await fornaxSnipe.getFornaxSnipeStatusMessage(from) })
+    return
+  }
+
+  if (arg === 'off') {
+    const removed = fornaxSnipe.disableFornaxSnipe(from)
+    await sock.sendMessage(from, {
+      text: removed
+        ? '🔕 *SNIPE DE FORNAX DESATIVADO*\n\nNão vou mais avisar nesta conversa quando abrir Sobrevivência Omnia em Fornax no Steel Path.'
+        : '🔕 O snipe de Fornax já estava desativado nesta conversa.'
+    })
+    return
+  }
+
+  if (arg === 'on' && fornaxSnipe.isFornaxSnipeEnabled(from)) {
+    await sock.sendMessage(from, { text: '🎯 O snipe de Fornax já está ativo nesta conversa.' })
+    await fornaxSnipe.checkFornaxSnipeAlerts(sock, { targetJid: from })
+    return
+  }
+
+  const result = fornaxSnipe.toggleFornaxSnipe(from, senderJid || from)
+  await sock.sendMessage(from, { text: result.message })
+  if (result.enabled) {
+    // Se já estiver ativa, avisa na hora em vez de esperar o próximo ciclo.
+    await fornaxSnipe.checkFornaxSnipeAlerts(sock, { targetJid: from })
+  }
+})
+
+register(/^!fornaxsp$/i, async ({ sock, from }) => {
+  await sock.sendMessage(from, { text: await fornaxSnipe.getFornaxSteelPathStatusMessage() })
 })
 
 register(/^!sortie$/i, async ({ sock, from }) => {

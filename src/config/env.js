@@ -36,6 +36,7 @@ module.exports = {
 
   ALERTS_FILE: path.join(DATA_ROOT, 'alerts.json'),
   INVASION_ALERTS_FILE: path.join(DATA_ROOT, 'invasion_alerts.json'),
+  FISSURE_ALERTS_FILE: path.join(DATA_ROOT, 'fissure_alerts.json'),
   RIVEN_ALERTS_FILE: path.join(DATA_ROOT, 'riven_alerts.json'),
   WEEKLY_RIVENS_FILE: path.join(DATA_ROOT, 'weekly_rivens_pc.json'),
   STEAL_SEEN_FILE: path.join(DATA_ROOT, 'riven_steal_seen.json'),

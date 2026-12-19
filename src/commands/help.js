@@ -24,6 +24,7 @@ function getHelp() {
     '🌍 *MUNDO ABERTO & EVENTOS*\n' +
     '━━━━━━━━━━━━━━━━━\n' +
     '🕳️ *!fissuras* — fissuras ativas · 🎯 *!fissfarm* — só Defesa/Extermínio\n' +
+    '🎯 *!snipefornax* — avisa Sobrevivência Omnia em Fornax no Steel Path · *!fornaxsp* — consulta agora\n' +
     '🎯 *!sortie* — sortie do dia · 👑 *!archon* — Archon Hunt\n' +
     '🧪 *!archimedea* — Archimedea da semana\n' +
     '📅 *!eventos* · 📡 *!nightwave*\n' +
