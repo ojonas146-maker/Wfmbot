@@ -420,4 +420,114 @@ register(/^!eval\s+([\s\S]+)/i, async ({ sock, from, match }) => {
   }
 }, { adminOnly: true })
 
+// ============================================================
+// !exportdb [categoria] — exporta o banco do Highest pro WhatsApp
+// Cole este bloco no final de src/commands/admin.js (antes do
+// module.exports). Ele usa o que o arquivo já importa: register,
+// fs e HIGHEST_CACHE_FILE. Só admin pode usar.
+//
+// Uso:
+//   !exportdb        -> todas as categorias
+//   !exportdb 10     -> só relíquias (número do menu !highest)
+// Envia 2 documentos: JSON achatado + CSV, prontos pra análise.
+// ============================================================
+
+const EXPORTDB_CATEGORIES = {
+  1: 'prime_sets', 2: 'mods_maxed', 3: 'mods_unranked',
+  4: 'primed_maxed', 5: 'primed_unranked', 6: 'arcanes_maxed',
+  7: 'arcanes_unranked', 8: 'warframe_sets', 9: 'augments', 10: 'relics'
+}
+
+register(/^!(exportdb|dumpdb|exportar|baixardb)(?:\s+(\d+))?$/i, async ({ sock, from, match }) => {
+  try {
+    if (!fs.existsSync(HIGHEST_CACHE_FILE)) {
+      await sock.sendMessage(from, { text: '❌ Cache do Highest ainda não existe. Rode `!highestnow` primeiro.' })
+      return
+    }
+    const cache = JSON.parse(fs.readFileSync(HIGHEST_CACHE_FILE, 'utf8'))
+    const prices = cache.prices || {}
+    const stats = cache.stats || {}
+
+    const onlyCat = match[2] ? EXPORTDB_CATEGORIES[parseInt(match[2], 10)] : null
+    if (match[2] && !onlyCat) {
+      await sock.sendMessage(from, { text: '❌ Categoria inválida. Use `!exportdb` ou `!exportdb 1` até `!exportdb 10`.' })
+      return
+    }
+
+    const rows = []
+    const summary = {}
+    for (const cat of Object.keys(prices)) {
+      if (onlyCat && cat !== onlyCat) continue
+      const entry = prices[cat] || {}
+      const items = Array.isArray(entry.items) ? entry.items : []
+      summary[cat] = {
+        itens: items.length,
+        atualizadoEm: entry.lastUpdate ? new Date(entry.lastUpdate).toISOString() : null,
+        parcial: !!entry.partial
+      }
+      for (const it of items) {
+        const st = stats[it.slug] || {}
+        rows.push({
+          categoria: cat,
+          nome: it.name,
+          slug: it.slug,
+          preco: it.price,
+          rank: it.rank != null ? it.rank : null,
+          vendas90d: st.vol90d != null ? st.vol90d : null,
+          vendas48h: st.vol48h != null ? st.vol48h : null
+        })
+      }
+    }
+
+    if (!rows.length) {
+      await sock.sendMessage(from, { text: '❌ Nenhum dado de preço no cache ainda. Rode `!highestnow` e tente de novo.' })
+      return
+    }
+
+    rows.sort((a, b) => (a.categoria < b.categoria ? -1 : a.categoria > b.categoria ? 1 : b.preco - a.preco))
+
+    const stamp = new Date().toISOString().slice(0, 10)
+    const base = 'highest-export-' + stamp + (onlyCat ? '-' + onlyCat : '')
+    const payload = {
+      exportadoEm: new Date().toISOString(),
+      totalItens: rows.length,
+      categorias: summary,
+      itens: rows
+    }
+    const jsonBuf = Buffer.from(JSON.stringify(payload, null, 2), 'utf8')
+
+    const csvHead = 'categoria;nome;slug;preco;rank;vendas90d;vendas48h'
+    const csvLines = rows.map((r) => [
+      r.categoria,
+      '"' + String(r.nome || '').replace(/"/g, '""') + '"',
+      r.slug,
+      r.preco,
+      r.rank == null ? '' : r.rank,
+      r.vendas90d == null ? '' : r.vendas90d,
+      r.vendas48h == null ? '' : r.vendas48h
+    ].join(';'))
+    const csvBuf = Buffer.from(csvHead + '\n' + csvLines.join('\n'), 'utf8')
+
+    const resumo = Object.keys(summary)
+      .map((c) => '• ' + c + ': *' + summary[c].itens + '* itens' + (summary[c].parcial ? ' (parcial)' : ''))
+      .join('\n')
+
+    await sock.sendMessage(from, {
+      document: jsonBuf,
+      mimetype: 'application/json',
+      fileName: base + '.json',
+      caption: '🏆 *Export Highest* — ' + rows.length + ' itens\n' + resumo
+    })
+    await sock.sendMessage(from, {
+      document: csvBuf,
+      mimetype: 'text/csv',
+      fileName: base + '.csv',
+      caption: '📊 Mesmo export em CSV (separador ;)'
+    })
+  } catch (e) {
+    console.error('exportdb:', e)
+    await sock.sendMessage(from, { text: '❌ Erro ao exportar: ' + e.message })
+  }
+}, { adminOnly: true })
+
 module.exports = { resolveLidFromNumber, sendToWfmMarket }
