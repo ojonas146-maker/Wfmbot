@@ -2,6 +2,9 @@
 // Status (online/ingame/invisible) e chat em tempo real do warframe.market
 // via WebSocket, usado pelos comandos admin !online/!ingame/!offline/!start/!stop.
 const axios = require('axios')
+const fs = require('fs')
+const path = require('path')
+const crypto = require('crypto')
 const WebSocket = require('ws')
 const env = require('../../config/env')
 const { WFM_HEADERS } = require('./client')
@@ -160,7 +163,9 @@ function connectWfmChatWs() {
       if (type === '@WS/chats/MESSAGE_SENT') {
         const cm = (msg.payload && msg.payload.message) || msg.payload || {}
         if (!wfmState.userId && cm.message_from) wfmState.userId = cm.message_from
-        if (wfmState.pendingSend) wfmState.pendingSend.finish({ success: true })
+        if (cm.id) wfmRememberMessageId(cm.id)
+        const ps = wfmState.pendingSend
+        if (ps && (!msg.payload.temp_id || msg.payload.temp_id === ps.tempId)) ps.finish({ success: true })
         return
       }
 
@@ -245,8 +250,9 @@ function sendToWfmMarket(chatId, textMessage) {
       resolve(result)
     }
     timer = setTimeout(() => finish({ success: false, error: 'Sem confirmação do servidor em 10s.' }), 10000)
-    wfmState.pendingSend = { chatId, finish }
-    wfmState.chatWs.send(JSON.stringify({ type: '@WS/chats/SEND_MESSAGE', payload: { chat_id: chatId, message: textMessage } }), (err) => {
+    const tempId = crypto.randomBytes(12).toString('hex')
+    wfmState.pendingSend = { chatId, tempId, finish }
+    wfmState.chatWs.send(JSON.stringify({ type: '@WS/chats/SEND_MESSAGE', payload: { chat_id: chatId, message: textMessage, temp_id: tempId } }), (err) => {
       if (err) finish({ success: false, error: err.message })
     })
   })
@@ -350,6 +356,24 @@ async function notifyWfmMessage(info) {
   }
 }
 
+const MONITOR_FILE = path.join(env.DATA_ROOT, 'wfm_monitor.json')
+function saveMonitorState() {
+  try {
+    fs.mkdirSync(env.DATA_ROOT, { recursive: true })
+    fs.writeFileSync(MONITOR_FILE, JSON.stringify({ active: wfmState.monitorActive, notifyJid: wfmState.notifyJid }))
+  } catch (e) { console.error('[WFM] salvar monitor:', e.message) }
+}
+function restoreWfmMonitor() {
+  try {
+    const st = JSON.parse(fs.readFileSync(MONITOR_FILE, 'utf8'))
+    if (st && st.active && st.notifyJid) {
+      console.log('[WFM] Restaurando monitor do Market para ' + st.notifyJid)
+      return startWfmMonitor(st.notifyJid)
+    }
+  } catch (e) { /* sem estado salvo */ }
+  return null
+}
+
 function startWfmMonitor(jid) {
   if (!jid) return '❌ Sem chat definido.'
   if (!env.WFM_JWT) return '❌ WFM_JWT não configurado nas variáveis de ambiente.'
@@ -364,12 +388,14 @@ function startWfmMonitor(jid) {
   wfmState.pollTimer = setInterval(() => {
     checkNewWfmMessages().catch((e) => console.error('[WFM] poll:', e.message))
   }, env.WFM_POLL_INTERVAL_MS)
+  saveMonitorState()
   return '✅ Monitor *ligado*. Vou te avisar aqui quando chegar mensagem no market.'
 }
 
 function stopWfmMonitor() {
   if (!wfmState.monitorActive) return 'Monitor já está desligado.'
   wfmState.monitorActive = false
+  saveMonitorState()
   if (wfmState.pollTimer) {
     clearInterval(wfmState.pollTimer)
     wfmState.pollTimer = null
@@ -403,6 +429,7 @@ function initWfmSockets() {
   if (env.WFM_JWT) {
     connectWfmStatusWs()
     connectWfmChatWs()
+    restoreWfmMonitor()
   } else {
     console.log('[WFM] ⚠️ WFM_JWT não configurado — status/chat do Market desativados.')
   }
@@ -412,5 +439,5 @@ module.exports = {
   wfmState, setGlobalSock, initWfmSockets,
   setWfmStatus, rememberWfmDesiredStatus, stopWfmStatusRefresh,
   fetchWfmChats, sendToWfmMarket, checkNewWfmMessages, notifyWfmMessage,
-  startWfmMonitor, stopWfmMonitor, wfmHelpText, wfmStripHtml, wfmFormatTime
+  startWfmMonitor, stopWfmMonitor, restoreWfmMonitor, wfmHelpText, wfmStripHtml, wfmFormatTime
 }
