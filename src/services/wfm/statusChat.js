@@ -25,6 +25,7 @@ function cleanWfmJwt() {
 }
 let refreshingJwt = null
 async function refreshWfmJwt() {
+  if (process.env.WFM_AUTO_LOGIN !== '1') return false
   if (!env.WFM_EMAIL || !env.WFM_PASSWORD) return false
   if (refreshingJwt) return refreshingJwt
   refreshingJwt = (async () => {
@@ -476,7 +477,7 @@ function reconnectWfmSockets() {
 
 async function initWfmSockets() {
   // JWT salvo pode estar expirado: valida e renova antes de conectar.
-  if (env.WFM_EMAIL && env.WFM_PASSWORD) {
+  if (process.env.WFM_AUTO_LOGIN === '1' && env.WFM_EMAIL && env.WFM_PASSWORD) {
     const chats = cleanWfmJwt() ? await fetchWfmChats() : null
     if (chats === null) await refreshWfmJwt()
   }
