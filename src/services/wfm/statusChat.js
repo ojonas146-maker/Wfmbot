@@ -14,8 +14,44 @@ const WFM_WS_HEADERS = {
   Origin: 'https://warframe.market'
 }
 
+const JWT_FILE = path.join(env.DATA_ROOT, 'wfm_jwt.txt')
+let cachedJwt = ''
 function cleanWfmJwt() {
-  return (env.WFM_JWT || '').replace(/^JWT\s+/i, '').replace(/^Bearer\s+/i, '').trim()
+  if (!cachedJwt) {
+    try { cachedJwt = fs.readFileSync(JWT_FILE, 'utf8').trim() } catch (e) { /* sem cache */ }
+  }
+  const raw = cachedJwt || env.WFM_JWT || ''
+  return raw.replace(/^JWT\s+/i, '').replace(/^Bearer\s+/i, '').trim()
+}
+let refreshingJwt = null
+async function refreshWfmJwt() {
+  if (!env.WFM_EMAIL || !env.WFM_PASSWORD) return false
+  if (refreshingJwt) return refreshingJwt
+  refreshingJwt = (async () => {
+    try {
+      const res = await axios.post('https://api.warframe.market/v1/auth/signin',
+        { email: env.WFM_EMAIL, password: env.WFM_PASSWORD, auth_type: 'header' },
+        { headers: { 'Content-Type': 'application/json', Authorization: 'JWT', auth_type: 'header' }, timeout: 15000, validateStatus: () => true })
+      const auth = res.headers && (res.headers.authorization || res.headers.Authorization)
+      const tok = auth ? String(auth).replace(/^JWT\s+/i, '').trim() : ''
+      if (res.status === 200 && tok) {
+        cachedJwt = tok
+        try { fs.mkdirSync(env.DATA_ROOT, { recursive: true }); fs.writeFileSync(JWT_FILE, tok, { mode: 0o600 }) } catch (e) { /* volume */ }
+        console.log('[WFM] 🔐 JWT renovado via login automático.')
+        return true
+      }
+      console.error('[WFM] Login automático falhou: HTTP ' + res.status)
+      return false
+    } catch (e) {
+      console.error('[WFM] Login automático erro: ' + e.message)
+      return false
+    } finally { refreshingJwt = null }
+  })()
+  return refreshingJwt
+}
+async function ensureWfmJwt() {
+  if (cleanWfmJwt()) return true
+  return refreshWfmJwt()
 }
 
 const wfmBackoff = {}
@@ -79,7 +115,7 @@ function wfmFormatTime(iso) {
 
 // ---- WebSocket v2 oficial: status ----
 function connectWfmStatusWs() {
-  if (!env.WFM_JWT) return
+  if (!cleanWfmJwt()) return
   try {
     const url = 'wss://ws.warframe.market/socket?platform=pc'
     wfmState.ws = new WebSocket(url, ['wfm'], { headers: WFM_WS_HEADERS })
@@ -131,7 +167,7 @@ function connectWfmStatusWs() {
 
 // ---- WebSocket v1: chat ----
 function connectWfmChatWs() {
-  if (!env.WFM_JWT) return
+  if (!cleanWfmJwt()) return
   try {
     wfmState.chatWs = new WebSocket('wss://warframe.market/socket?platform=pc', {
       headers: { 'User-Agent': WFM_WS_HEADERS['User-Agent'], Origin: 'https://warframe.market', Cookie: 'JWT=' + cleanWfmJwt() }
@@ -223,10 +259,16 @@ async function fetchWfmChats() {
     return (res.data && res.data.payload && res.data.payload.chats) || []
   } catch (err) {
     const status = err.response && err.response.status
-    if ([401, 403, 404].indexOf(status) !== -1) {
-      console.error('[WFM] ' + status + '. JWT pode ter expirado.')
+    if ([401, 403].indexOf(status) !== -1) {
+      console.error('[WFM] ' + status + '. JWT expirado, tentando renovar...')
+      cachedJwt = ''
+      if (await refreshWfmJwt()) {
+        reconnectWfmSockets()
+        return fetchWfmChats()
+      }
       return null
     }
+    if (status === 404) return null
     const silent = ['ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN']
     if (silent.indexOf(err.code) !== -1) return []
     console.error('[WFM] Erro fetch chats: ' + err.message)
@@ -376,7 +418,7 @@ function restoreWfmMonitor() {
 
 function startWfmMonitor(jid) {
   if (!jid) return '❌ Sem chat definido.'
-  if (!env.WFM_JWT) return '❌ WFM_JWT não configurado nas variáveis de ambiente.'
+  if (!cleanWfmJwt() && !(env.WFM_EMAIL && env.WFM_PASSWORD)) return '❌ Configure WFM_JWT ou WFM_EMAIL+WFM_PASSWORD no Railway.'
   wfmState.notifyJid = jid
   wfmState.monitorActive = true
   wfmState.knownMessageIds = new Set()
@@ -425,13 +467,20 @@ function wfmHelpText() {
   )
 }
 
-function initWfmSockets() {
-  if (env.WFM_JWT) {
+function reconnectWfmSockets() {
+  try { if (wfmState.ws) wfmState.ws.terminate() } catch (e) { /* ok */ }
+  try { if (wfmState.chatWs) wfmState.chatWs.terminate() } catch (e) { /* ok */ }
+  connectWfmStatusWs()
+  connectWfmChatWs()
+}
+
+async function initWfmSockets() {
+  if (await ensureWfmJwt()) {
     connectWfmStatusWs()
     connectWfmChatWs()
     restoreWfmMonitor()
   } else {
-    console.log('[WFM] ⚠️ WFM_JWT não configurado — status/chat do Market desativados.')
+    console.log('[WFM] ⚠️ Sem JWT e sem WFM_EMAIL/WFM_PASSWORD — status/chat do Market desativados.')
   }
 }
 
