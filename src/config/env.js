@@ -18,6 +18,8 @@ module.exports = {
   // ---- Segredos (SEMPRE via env, nunca commitados) ----
   GROQ_API_KEY: required('GROQ_API_KEY'),
   WFM_JWT: process.env.WFM_JWT || '',
+  WFM_EMAIL: process.env.WFM_EMAIL || '',
+  WFM_PASSWORD: process.env.WFM_PASSWORD || '',
   BOT_PHONE: process.env.BOT_PHONE || '5511978458775',
 
   // ---- Admins ----
