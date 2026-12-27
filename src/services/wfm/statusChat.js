@@ -475,6 +475,11 @@ function reconnectWfmSockets() {
 }
 
 async function initWfmSockets() {
+  // JWT salvo pode estar expirado: valida e renova antes de conectar.
+  if (env.WFM_EMAIL && env.WFM_PASSWORD) {
+    const chats = cleanWfmJwt() ? await fetchWfmChats() : null
+    if (chats === null) await refreshWfmJwt()
+  }
   if (await ensureWfmJwt()) {
     connectWfmStatusWs()
     connectWfmChatWs()
