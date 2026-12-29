@@ -31,6 +31,7 @@ require('./src/commands/worldstate')
 require('./src/commands/mcp')
 require('./src/commands/admin')
 require('./src/commands/vid')
+require('./src/commands/checkup')
 
 
 let globalSock = null
