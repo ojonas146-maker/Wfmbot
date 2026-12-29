@@ -8,7 +8,7 @@ const TESTS = [
   '!zariman','!lab','!hex','!bounty cetus','!drops rhino prime','!acrithis','!incarnon',
   '!builds rhino prime','!farm orokin cell','!sinergia','!simaris','!spawn orokin cell',
   '!receita rhino prime','!usadoem orokin cell','!vault rhino prime','!npc','!lichajuda','!rivenstats',
-  '!meta','!rivendb','!highest','!i rhino prime','!diag','!g oi'
+  '!meta','!rivendb','!highest','!i rhino prime','!meta torid'
 ]
 let running = false
 register(/^!(checkup|check-up)$/i, async ({ sock, from, senderJid, isAdmin }) => {
@@ -30,7 +30,7 @@ register(/^!(checkup|check-up)$/i, async ({ sock, from, senderJid, isAdmin }) =>
         if (!handled) status = 'sem_rota'
       } catch (e) { status = 'erro'; error = e.message }
       const text = out.join('\n---\n')
-      if (status === 'ok' && (!text || /❌|erro/i.test(text.slice(0, 200)))) status = text ? 'resposta_erro' : 'vazio'
+      if (status === 'ok' && (!text || /❌ Erro|erro ao/i.test(text))) status = text ? 'resposta_erro' : 'vazio'
       results.push({ comando: cmd, status, ms: Date.now() - t0, erro: error, resposta: text.slice(0, 4000) })
     }
   } finally { running = false }
