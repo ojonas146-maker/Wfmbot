@@ -2,6 +2,7 @@
 const { register } = require('./router')
 const { getAveragePrice, getProfile, getSetPrice, getRelic } = require('../services/wfm/client')
 const { createAlert, listAlerts, deleteAlert } = require('../services/wfm/priceAlerts')
+const profileSnipe = require('../services/wfm/profileSnipe')
 
 register(/^!p\s+(.+)/i, async ({ sock, from, match }) => {
   await sock.sendMessage(from, { text: '🔍 Buscando *' + match[1].trim() + '*...' })
@@ -38,4 +39,18 @@ register(/^!delalerta\s+(.+)/i, async ({ sock, from, match }) => {
     out += '\n💡 É um *sniper de riven*? Use *!delalertariven ' + arg + '*'
   }
   await sock.sendMessage(from, { text: out })
+})
+
+register(/^!snipeperfil\s+(.+)/i, async ({ sock, from, match }) => {
+  await sock.sendMessage(from, { text: await profileSnipe.createSnipe(from, match[1].trim()) })
+})
+register(/^!snipesperfil$/i, async ({ sock, from }) => {
+  await sock.sendMessage(from, { text: profileSnipe.listSnipes(from) })
+})
+register(/^!delsnipeperfil\s+(.+)/i, async ({ sock, from, match }) => {
+  await sock.sendMessage(from, { text: profileSnipe.deleteSnipe(from, match[1].trim()) })
+})
+register(/^!vendedores\s+(.+)/i, async ({ sock, from, match }) => {
+  await sock.sendMessage(from, { text: '🔍 Buscando vendedores de *' + match[1].trim() + '*...' })
+  await sock.sendMessage(from, { text: await profileSnipe.listSellers(match[1].trim()) })
 })
