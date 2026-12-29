@@ -72,7 +72,6 @@ async function searchLichAuctions(f) {
   try {
     const res = await wfmGet(SEARCH_URL, { timeout: 20000, headers: HEADERS, params })
     raw = (res.data && res.data.payload && res.data.payload.auctions) || []
-    }
   } catch (e) {
     if (e.wfmCooldown) return { auctions: [], total: 0, error: 'cooldown', cooldown: true }
     const status = (e.response && e.response.status) || null
