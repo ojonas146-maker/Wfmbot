@@ -16,7 +16,7 @@ function quotedText(msg) {
     (q.imageMessage && q.imageMessage.caption) || (q.videoMessage && q.videoMessage.caption) || ''
 }
 
-register(/^!vid(?:\s+(.+))?$/i, async ({ sock, from, msg, match }) => {
+register(/^!vid\s*(.+)?$/i, async ({ sock, from, msg, match }) => {
   const url = extractUrl(match[1] || '') || extractUrl(quotedText(msg))
   if (!url) {
     await sock.sendMessage(from, { text: '🎬 Cite uma mensagem com link de vídeo usando `!vid`, ou mande `!vid <link>`.\nFunciona com TikTok, Instagram, YouTube, X, Facebook e outros.' })
