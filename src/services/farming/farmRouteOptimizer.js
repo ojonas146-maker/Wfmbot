@@ -139,4 +139,22 @@ const RESOURCE_ALIASES = {
 
 const PREFERRED_MISSION_TYPES = ['Survival', 'Defense', 'Excavation', 'Disruption', 'Exterminate', 'Capture']
 
-module.exports = { PLANET_RESOURCES, RESOURCE_ALIASES, PREFERRED_MISSION_TYPES }
+async function farmRouteOptimizer(resources) {
+  const wanted = (Array.isArray(resources) ? resources : [resources]).map(r => String(r).trim().toLowerCase()).filter(Boolean)
+  const norm = x => x.toLowerCase().replace(/s$/, '')
+  const rows = []
+  for (const [planet, data] of Object.entries(PLANET_RESOURCES)) {
+    const hits = data.resources.filter(r => wanted.some(w => norm(r).includes(norm(w)) || norm(w).includes(norm(r))))
+    if (hits.length) rows.push({ planet, hits, dark: data.darkSectors || [] })
+  }
+  if (!rows.length) return '🗺️ Nenhum planeta com: ' + wanted.join(', ')
+  rows.sort((a, b) => b.hits.length - a.hits.length)
+  let out = '🗺️ *Farm — ' + wanted.join(', ') + '*\n'
+  for (const r of rows.slice(0, 8)) {
+    out += '\n• *' + r.planet + '*: ' + r.hits.join(', ')
+    const best = r.dark.slice().sort((a, b) => b.resourceBonus - a.resourceBonus)[0]
+    if (best) out += '\n  Dark sector: ' + best.name + ' (' + best.missionType + ', +' + best.resourceBonus + '% recursos)'
+  }
+  return out
+}
+module.exports = { PLANET_RESOURCES, RESOURCE_ALIASES, PREFERRED_MISSION_TYPES, farmRouteOptimizer }
