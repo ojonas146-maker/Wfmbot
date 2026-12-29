@@ -10,8 +10,8 @@ async function getResurgence() {
     const data = res.data
     if (!data) return '❌ Não foi possível obter a Ressurgência atual.'
 
-    const start = data.activation ? new Date(data.activation).toLocaleString('pt-BR') : '?'
-    const end = data.expiry ? new Date(data.expiry).toLocaleString('pt-BR') : '?'
+    const start = data.activation ? new Date(data.activation).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '?'
+    const end = data.expiry ? new Date(data.expiry).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '?'
     const left = data.expiry ? formatTimeLeft(new Date(data.expiry).getTime() - Date.now()) : ''
     const inv = data.inventory || []
 
@@ -25,6 +25,13 @@ async function getResurgence() {
     }
 
     const warframes = [], weapons = [], sentinels = [], relics = [], cosmetics = []
+    let relicNames = {}
+    try {
+      const cat = await axios.get('https://cdn.jsdelivr.net/npm/@wfcd/items/data/json/Relics.json', { timeout: 20000 })
+      for (const r of cat.data || []) {
+        if (r.uniqueName && /Intact/.test(r.name || '')) relicNames[r.uniqueName] = r.name.replace(/ Intact$/, '') + ' Relic'
+      }
+    } catch (e) {}
     const seen = {}
 
     function titleCase(s) {
@@ -49,7 +56,7 @@ async function getResurgence() {
       const lower = name.toLowerCase()
       const fixed = NAME_FIX[lower]
       let clean = fixed || name
-      clean = clean.replace(/\s*\(.*?\)/g, '').replace(/Power Suit/i, '').replace(/Knuckles/i, '').replace(/\bWeapon\b/i, '').replace(/\s+/g, ' ').trim()
+      clean = clean.replace(/\s*\(.*?\)/g, '').replace(/Power Suit/i, '').replace(/Knuckles/i, '').replace(/\bWeapon\b/i, '').replace(/\bSidearm\b/i, '').replace(/\bSentinel\b/i, '').replace(/\s+/g, ' ').trim()
       clean = titleCase(clean)
 
       if (/VoidProjection|void projection/i.test(un + name)) {
@@ -58,8 +65,8 @@ async function getResurgence() {
         else if (/T2/i.test(un + name)) tier = 'Meso'
         else if (/T3/i.test(un + name)) tier = 'Neo'
         else if (/T4/i.test(un + name)) tier = 'Axi'
-        const vault = /Vault\s*B/i.test(un + name) ? 'Vault B' : (/Vault\s*A/i.test(un + name) ? 'Vault A' : '')
-        pushUnique(relics, tier + (vault ? ' (' + vault + ')' : ''))
+        const internal = un.replace('/StoreItems', '')
+        pushUnique(relics, relicNames[internal] || tier + ' Relic')
         continue
       }
 
