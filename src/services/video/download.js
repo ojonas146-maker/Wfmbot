@@ -6,6 +6,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const axios = require('axios')
+const { execFile } = require('child_process')
 
 const MAX_BYTES = 50 * 1024 * 1024 // teto de seguranca p/ envio no WhatsApp
 
@@ -78,6 +79,62 @@ async function viaYtDlp(url, dir) {
   return file
 }
 
+function youtubeId(url) {
+  try {
+    const u = new URL(url)
+    if (u.hostname.replace(/^www\./, '') === 'youtu.be') return u.pathname.slice(1).split('/')[0] || null
+    if (u.searchParams.get('v')) return u.searchParams.get('v')
+    const m = u.pathname.match(/\/(?:shorts|live|embed)\/([\w-]{6,})/)
+    return m ? m[1] : null
+  } catch { return null }
+}
+
+// YouTube bloqueia IP de datacenter (Railway) no yt-dlp com "Sign in to
+// confirm you're not a bot". Reserva: instancias publicas do Invidious,
+// que entregam os streams direto. Lista buscada na hora, com reserva fixa.
+async function viaInvidious(url, dir) {
+  const id = youtubeId(url)
+  if (!id) throw new Error('id do youtube nao encontrado')
+  let bases = ['https://yt.chocolatemoo53.com']
+  try {
+    const { data } = await axios.get('https://api.invidious.io/instances.json?sort_by=type,users', { timeout: 15000 })
+    const https = data.filter(([, i]) => i && i.type === 'https' && i.api).map(([n]) => 'https://' + n)
+    bases = [...new Set([...https, ...bases])]
+  } catch { /* usa a reserva fixa */ }
+  let lastErr = null
+  for (const base of bases.slice(0, 5)) {
+    try {
+      const { data } = await axios.get(base + '/api/v1/videos/' + id + '?local=true', {
+        timeout: 30000, headers: { 'User-Agent': 'Mozilla/5.0' }
+      })
+      const dest = path.join(dir, 'video.mp4')
+      const muxed = (data.formatStreams || []).filter((f) => f.url)
+      if (muxed.length) {
+        await downloadToFile(muxed[muxed.length - 1].url, dest)
+        return { file: dest, title: data.title || '' }
+      }
+      const altura = (f) => Number(f.height || parseInt(f.qualityLabel) || 9999)
+      const vids = (data.adaptiveFormats || []).filter((f) => f.url && /^video\/mp4/.test(f.type || '') && altura(f) <= 720)
+      const auds = (data.adaptiveFormats || []).filter((f) => f.url && /^audio\/mp4/.test(f.type || ''))
+      if (!vids.length || !auds.length) throw new Error('invidious sem stream mp4')
+      vids.sort((a, b) => altura(b) - altura(a) || Number(b.bitrate || 0) - Number(a.bitrate || 0))
+      auds.sort((a, b) => Number(b.bitrate || 0) - Number(a.bitrate || 0))
+      const vFile = path.join(dir, 'v.mp4'); const aFile = path.join(dir, 'a.m4a')
+      await downloadToFile(vids[0].url, vFile)
+      await downloadToFile(auds[0].url, aFile)
+      const ffmpeg = require('ffmpeg-static')
+      await new Promise((resolve, reject) => {
+        execFile(ffmpeg, ['-y', '-i', vFile, '-i', aFile, '-c', 'copy', '-movflags', '+faststart', dest],
+          { timeout: 120000 }, (e) => (e ? reject(e) : resolve()))
+      })
+      fs.rmSync(vFile, { force: true }); fs.rmSync(aFile, { force: true })
+      if (!fs.existsSync(dest) || !fs.statSync(dest).size) throw new Error('ffmpeg nao gerou arquivo')
+      return { file: dest, title: data.title || '' }
+    } catch (e) { lastErr = e }
+  }
+  throw lastErr || new Error('invidious falhou')
+}
+
 // Retorna { file, dir, title, platform }. Quem chama DEVE apagar dir depois.
 async function downloadVideo(url) {
   const platform = platformOf(url)
@@ -91,12 +148,18 @@ async function downloadVideo(url) {
         return { file: dest, dir, title, platform }
       } catch (e) { /* cai pro yt-dlp */ }
     }
-    const file = await viaYtDlp(url, dir)
-    return { file, dir, title: '', platform }
+    try {
+      const file = await viaYtDlp(url, dir)
+      return { file, dir, title: '', platform }
+    } catch (e) {
+      if (platform !== 'youtube') throw e
+      const r = await viaInvidious(url, dir)
+      return { file: r.file, dir, title: r.title, platform }
+    }
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true })
     throw e
   }
 }
 
-module.exports = { extractUrl, platformOf, downloadVideo, MAX_BYTES }
+module.exports = { extractUrl, platformOf, downloadVideo, youtubeId, MAX_BYTES }
