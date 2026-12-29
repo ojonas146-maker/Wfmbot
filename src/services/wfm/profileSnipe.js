@@ -84,7 +84,7 @@ async function listSellers(itemName) {
   for (const o of sells.slice(0, 15)) {
     const u = o.user || {}
     lines.push((u.status === 'offline' ? '⚫' : u.status === 'ingame' ? '🟡' : '🟢') + ' ' +
-      (u.ingameName || u.slug || '?') + ' — ' + o.platinum + 'p · ' + u.status +
+      (u.ingameName || u.slug || '?') + ' — ' + o.platinum + 'p' + (o.rank !== undefined && o.rank !== null ? ' · rank ' + o.rank : '') + ' · ' + u.status +
       (u.status === 'offline' ? ' · visto ' + ago(u.lastSeen) : ''))
   }
   lines.push('\nPra vigiar um offline: !snipeperfil <nick> ' + itemName)
