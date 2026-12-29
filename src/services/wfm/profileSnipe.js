@@ -4,7 +4,7 @@ const fs = require('fs')
 const path = require('path')
 const { DATA_ROOT } = require('../../config/env')
 const { wfmGet } = require('./http')
-const { headers, resolveItem, explainItemNotFound, getTopOrders } = require('./client')
+const { headers, resolveItem, explainItemNotFound, getItemInfo } = require('./client')
 const { toSlug } = require('../../utils/text')
 const FILE = path.join(DATA_ROOT, 'profile_snipes.json')
 function load() { try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch (e) { return { nextId: 1, snipes: [] } } }
@@ -70,7 +70,12 @@ async function checkProfileSnipes(sock) {
   if (changed) save(d)
 }
 async function listSellers(itemName) {
-  const resolved = await resolveItem(itemName)
+  let resolved = null
+  if (!/\b(set|blueprint)\b/i.test(itemName)) {
+    const setItem = await getItemInfo(toSlug(itemName) + '_set')
+    if (setItem) resolved = { item: setItem, slug: toSlug(itemName) + '_set' }
+  }
+  if (!resolved) resolved = await resolveItem(itemName)
   if (!resolved) return await explainItemNotFound(itemName)
   const res = await wfmGet('https://api.warframe.market/v2/orders/item/' + resolved.slug, { headers, timeout: 15000 })
   const sells = ((res.data && res.data.data) || []).filter(o => o.type === 'sell').sort((a,b)=>a.platinum-b.platinum)
