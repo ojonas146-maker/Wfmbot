@@ -12,6 +12,7 @@ const { checkFornaxSnipeAlerts } = require('../services/worldstate/fornaxSnipe')
 const { checkRivenAlerts } = require('../services/riven/alerts')
 const { checkRivenSteals } = require('../services/riven/steal')
 const { checkLichAlerts } = require('../services/lich/lichAlerts')
+const { checkProfileSnipes } = require('../services/wfm/profileSnipe')
 
 // cadência mínima de cada tarefa (o scheduler "bate" a cada CHECK_INTERVAL_MS = 60s)
 const EVERY_MS = {
@@ -20,11 +21,12 @@ const EVERY_MS = {
   fornax: 60 * 1000,       // worldState oficial, não usa WFM
   riven: 60 * 1000,        // snipe de riven
   lich: 60 * 1000,         // snipe de kuva/tenet
+  perfil: 60 * 1000,
   steal: 10 * 60 * 1000    // varre ~10 armas -> o mais pesado, não precisa ser a cada minuto
 }
 const TOLERANCE_MS = 5000
 const lastRun = {
-  prices: 0, invasions: 0, fornax: 0, riven: 0, lich: 0,
+  prices: 0, invasions: 0, fornax: 0, riven: 0, lich: 0, perfil: 0,
   steal: Date.now() - (EVERY_MS.steal - 3 * 60 * 1000) // 1º steal ~3 min após o boot (como antes)
 }
 
@@ -78,6 +80,12 @@ async function runAllChecks(sock) {
     if (!wfmDown && due('lich')) {
       lastRun.lich = Date.now()
       try { await checkLichAlerts(sock) } catch (e) { console.error('checkLichAlerts:', e.message) }
+      await sleep(1000)
+    }
+
+    if (!wfmDown && due('perfil')) {
+      lastRun.perfil = Date.now()
+      try { await checkProfileSnipes(sock) } catch (e) { console.error('checkProfileSnipes:', e.message) }
       await sleep(1000)
     }
 
