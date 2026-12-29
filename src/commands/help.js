@@ -85,7 +85,10 @@ function getHelp() {
     '   Ex: `!alerta prime kavat <=40`\n' +
     '📋 *!alertas* — lista seus alertas · ❌ *!delalerta <id|all>*\n' +
     '🔔 *!alertainvasao <item>* — avisa quando o item aparecer numa invasão\n' +
-    '📋 *!alertasinvasao* · ❌ *!delalertainvasao <id|all>*\n\n' +
+    '📋 *!alertasinvasao* · ❌ *!delalertainvasao <id|all>*\n' +
+    '🎯 *!vendedores <item>* — quem vende, preço, status e última vez online\n' +
+    '🎯 *!snipeperfil <nick> [item]* — avisa quando o vendedor entrar online\n' +
+    '📋 *!snipesperfil* · ❌ *!delsnipeperfil <id|all>*\n\n' +
 
     '━━━━━━━━━━━━━━━━━\n' +
     '🧭 *BUILDS, FARM & CRAFT*\n' +
