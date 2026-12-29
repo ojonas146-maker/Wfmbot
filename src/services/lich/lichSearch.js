@@ -70,15 +70,8 @@ async function searchLichAuctions(f) {
 
   let raw = []
   try {
-    if (f.weapon) {
-      const res = await wfmGet(SEARCH_URL, { timeout: 20000, headers: HEADERS, params })
-      raw = (res.data && res.data.payload && res.data.payload.auctions) || []
-    } else {
-      // API exige weapon_url_name; sem arma, varre o catálogo
-      for (const w of getCatalogSync(kind).weapons) {
-        const res = await wfmGet(SEARCH_URL, { timeout: 20000, headers: HEADERS, params: { ...params, weapon_url_name: w.url_name } })
-        raw.push(...((res.data && res.data.payload && res.data.payload.auctions) || []))
-      }
+    const res = await wfmGet(SEARCH_URL, { timeout: 20000, headers: HEADERS, params })
+    raw = (res.data && res.data.payload && res.data.payload.auctions) || []
     }
   } catch (e) {
     if (e.wfmCooldown) return { auctions: [], total: 0, error: 'cooldown', cooldown: true }
