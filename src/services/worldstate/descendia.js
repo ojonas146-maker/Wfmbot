@@ -251,8 +251,8 @@ async function getPlunderStatusMessage() {
   const data = getDescendiaFromWS(ws)
   if (!data) return '❌ Descendia não encontrada no WorldState oficial.'
   let t = '💰 *PLUNDER (COFRE) — PRÓXIMAS 5 SEMANAS*\n\n'
-  t += formatPlunderAnalysis('*Atual*', data.atual)
-  data.proximas.forEach((d, i) => { t += formatPlunderAnalysis('*+' + (i + 1) + ' semana*', d) })
+  t += formatPlunderAnalysis('Atual', data.atual)
+  data.proximas.forEach((d, i) => { t += formatPlunderAnalysis('+' + (i + 1) + ' semana', d) })
   t += '\n🟢 ciclo curto · 🟡 médio · 🔴 longo\n'
   t += '`!snipeplunder` ativa o aviso automático nesta conversa.'
   return t
