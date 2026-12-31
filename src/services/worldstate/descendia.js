@@ -320,7 +320,16 @@ async function runPlunderSnipeCheck(sock, options = {}) {
           formatPlunderAnalysis('*' + rot.label + '*', rot.descent) +
           '\nFarm: checkpoint → andares → cofre → coletar → abortar e repetir.'
         try {
-          await sock.sendMessage(alert.targetJid, { text: msg })
+          let mentions
+          let text = msg
+          if (String(alert.targetJid).endsWith('@g.us') && sock.groupMetadata) {
+            try {
+              const meta = await sock.groupMetadata(alert.targetJid)
+              mentions = (meta.participants || []).map((pt) => pt.id).filter(Boolean)
+              if (mentions.length) text += '\n\n@todos'
+            } catch (e) { /* sem metadados: manda sem marcar */ }
+          }
+          await sock.sendMessage(alert.targetJid, mentions && mentions.length ? { text, mentions } : { text })
           alert.notified.push(id)
           alert.notified = alert.notified.slice(-30)
           savePlunderAlerts(store)
