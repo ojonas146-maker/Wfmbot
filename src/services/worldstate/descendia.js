@@ -209,20 +209,41 @@ function analyzePlunder(descent) {
   })
 }
 
+function plunderWeekLabel(label) {
+  if (label === 'Atual') return 'Esta semana'
+  if (label === '+1 semana') return 'Semana que vem'
+  const m = String(label).match(/^\+(\d+) semana$/)
+  return m ? 'Em ' + m[1] + ' semanas' : label
+}
+
 function formatPlunderAnalysis(label, descent) {
   const start = parseWFDate(descent.Activation)
   const end = parseWFDate(descent.Expiry)
-  let t = label + '  ' + formatBRDate(start) + ' → ' + formatBRDate(end) + '\n'
+  let t = '*' + plunderWeekLabel(label) + '* · ' + formatBRDate(start) + ' → ' + formatBRDate(end) + '\n'
   const loots = analyzePlunder(descent)
-  if (!loots.length) return t + '   ⚪ sem Plunder (cofre) nesta rotação\n'
+  if (!loots.length) return t + '   ⚪ sem cofre\n'
   for (const l of loots) {
-    const cpName = l.checkpoint === 7 ? 'Wisp (7)' : l.checkpoint === 14 ? 'Harrow (14)' : 'início (1)'
+    const cpName = l.checkpoint === 7 ? 'Wisp (7)' : l.checkpoint === 14 ? 'Harrow (14)' : 'início'
     const pathTxt = l.path.map((c) => c.Index + ' ' + friendlyType(c.Type)).join(' → ') || 'direto'
-    t += '   ' + l.rating + ' *Cofre no andar ' + l.floor + '* · checkpoint ' + cpName +
-      ' · ' + l.path.length + ' andar(es) no caminho · ~' + l.minutes.toFixed(1).replace('.', ',') + ' min de ciclo\n'
+    t += '   ' + l.rating + ' Cofre no andar *' + l.floor + '* · checkpoint ' + cpName +
+      ' · ciclo ~' + l.minutes.toFixed(1).replace('.', ',') + ' min\n'
     t += '      ' + pathTxt + '\n'
   }
   return t
+}
+
+function formatPlunderAlert(label, descent, loot) {
+  const start = parseWFDate(descent.Activation)
+  const end = parseWFDate(descent.Expiry)
+  const cpName = loot.checkpoint === 7 ? 'Wisp · andar 7' : loot.checkpoint === 14 ? 'Harrow · andar 14' : 'Início da torre'
+  const cycle = loot.path.length <= 2 ? 'ciclo curto' : loot.path.length <= 4 ? 'ciclo médio' : 'ciclo longo'
+  const pathTxt = loot.path.map((c) => c.Index + ' ' + friendlyType(c.Type)).join('\n      ↓ ')
+  return '💰 *COFRE NA DESCENDIA* 💰\n\n' +
+    '📅 *' + plunderWeekLabel(label) + '* · ' + formatBRDate(start) + ' → ' + formatBRDate(end) + '\n' +
+    loot.rating + ' ' + cycle + ' · ~' + loot.minutes.toFixed(1).replace('.', ',') + ' min\n\n' +
+    '🚪 Checkpoint: *' + cpName + '*\n' +
+    '🗝️ Cofre: *andar ' + loot.floor + '*\n' +
+    (loot.path.length ? '🛤️ Caminho:\n      ' + pathTxt + '\n' : '')
 }
 
 async function getPlunderStatusMessage() {
@@ -232,8 +253,7 @@ async function getPlunderStatusMessage() {
   let t = '💰 *PLUNDER (COFRE) — PRÓXIMAS 5 SEMANAS*\n\n'
   t += formatPlunderAnalysis('*Atual*', data.atual)
   data.proximas.forEach((d, i) => { t += formatPlunderAnalysis('*+' + (i + 1) + ' semana*', d) })
-  t += '\n🟢 ciclo curto (≤2 andares) · 🟡 médio · 🔴 longo (5 andares)\n'
-  t += 'Farm: checkpoint → andares → cofre → coletar → abortar (recurso fica).\n'
+  t += '\n🟢 ciclo curto · 🟡 médio · 🔴 longo\n'
   t += '`!snipeplunder` ativa o aviso automático nesta conversa.'
   return t
 }
@@ -316,9 +336,7 @@ async function runPlunderSnipeCheck(sock, options = {}) {
       for (const l of loots) {
         const id = parseWFDate(rot.descent.Activation) + '|floor' + l.floor
         if (alert.notified.includes(id)) continue
-        const msg = '🚨 *SNIPE DE PLUNDER — COFRE NA DESCENDIA*\n\n' +
-          formatPlunderAnalysis('*' + rot.label + '*', rot.descent) +
-          '\nFarm: checkpoint → andares → cofre → coletar → abortar e repetir.'
+        const msg = formatPlunderAlert(rot.label, rot.descent, l).trim()
         try {
           let mentions
           let text = msg
