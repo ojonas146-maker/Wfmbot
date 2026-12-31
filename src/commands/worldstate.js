@@ -11,7 +11,7 @@ const { getSortie, getArchon, getArchimedea, getEvents, getNightwave } = require
 const { getBaro } = require('../services/worldstate/baro')
 const { getResurgence } = require('../services/worldstate/resurgence')
 const { getCalendar } = require('../services/worldstate/calendar')
-const { handleDescendiaCommand } = require('../services/worldstate/descendia')
+const { handleDescendiaCommand, getPlunderStatusMessage, togglePlunderSnipe, disablePlunderSnipe, isPlunderSnipeEnabled, checkPlunderSnipeAlerts } = require('../services/worldstate/descendia')
 const { formatOracleCycle, formatLocationBounty } = require('../services/worldstate/oracleBounties')
 const { formatArbyMessage, formatIncursionsMessage } = require('../services/worldstate/arbitration')
 const { getDrops } = require('../services/worldstate/drops')
@@ -145,6 +145,37 @@ register(/^!(descendia|descent|devil)(?:\s+(.+))?$/i, async ({ sock, from, match
     console.error(e)
     await sock.sendMessage(from, { text: '❌ Erro ao buscar Descendia.' })
   }
+})
+
+register(/^!plunder$/i, async ({ sock, from }) => {
+  await sock.sendMessage(from, { text: '💰 Analisando cofre nas próximas rotações...' })
+  try {
+    await sock.sendMessage(from, { text: await getPlunderStatusMessage() })
+  } catch (e) {
+    console.error(e)
+    await sock.sendMessage(from, { text: '❌ Erro ao analisar Plunder.' })
+  }
+})
+
+register(/^!snipeplunder(?:\s+(status|off|on))?$/i, async ({ sock, from, senderJid, match }) => {
+  const arg = String(match[1] || '').toLowerCase()
+  if (arg === 'status') {
+    await sock.sendMessage(from, { text: (isPlunderSnipeEnabled(from) ? '🎯 *SNIPE DE PLUNDER: ATIVO* nesta conversa.' : '🔕 *SNIPE DE PLUNDER: DESATIVADO* nesta conversa.') + '\n\n' + await getPlunderStatusMessage() })
+    return
+  }
+  if (arg === 'off') {
+    const removed = disablePlunderSnipe(from)
+    await sock.sendMessage(from, { text: removed ? '🔕 *SNIPE DE PLUNDER DESATIVADO*' : '🔕 O snipe de Plunder já estava desativado nesta conversa.' })
+    return
+  }
+  if (arg === 'on' && isPlunderSnipeEnabled(from)) {
+    await sock.sendMessage(from, { text: '🎯 O snipe de Plunder já está ativo nesta conversa.' })
+    await checkPlunderSnipeAlerts(sock, { targetJid: from })
+    return
+  }
+  const result = togglePlunderSnipe(from, senderJid || from)
+  await sock.sendMessage(from, { text: result.message })
+  if (result.enabled) await checkPlunderSnipeAlerts(sock, { targetJid: from })
 })
 
 register(/^!zariman$/i, async ({ sock, from }) => { await sock.sendMessage(from, { text: await formatOracleCycle('zariman') }) })
