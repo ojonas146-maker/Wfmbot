@@ -9,6 +9,7 @@ const { isBlocked, blockedForMs } = require('../services/wfm/http')
 const { checkAlerts } = require('../services/wfm/priceAlerts')
 const { checkInvasionAlerts } = require('../services/worldstate/invasions')
 const { checkFornaxSnipeAlerts } = require('../services/worldstate/fornaxSnipe')
+const { checkPlunderSnipeAlerts } = require('../services/worldstate/descendia')
 const { checkRivenAlerts } = require('../services/riven/alerts')
 const { checkRivenSteals } = require('../services/riven/steal')
 const { checkLichAlerts } = require('../services/lich/lichAlerts')
@@ -19,6 +20,7 @@ const EVERY_MS = {
   prices: 5 * 60 * 1000,   // alerta de preço (a mensagem do bot promete 5 min)
   invasions: 60 * 1000,    // não usa WFM
   fornax: 60 * 1000,       // worldState oficial, não usa WFM
+  plunder: 6 * 60 * 60 * 1000, // rotação semanal da Descendia, 6h basta
   riven: 60 * 1000,        // snipe de riven
   lich: 60 * 1000,         // snipe de kuva/tenet
   perfil: 60 * 1000,
@@ -26,7 +28,7 @@ const EVERY_MS = {
 }
 const TOLERANCE_MS = 5000
 const lastRun = {
-  prices: 0, invasions: 0, fornax: 0, riven: 0, lich: 0, perfil: 0,
+  prices: 0, invasions: 0, fornax: 0, plunder: 0, riven: 0, lich: 0, perfil: 0,
   steal: Date.now() - (EVERY_MS.steal - 3 * 60 * 1000) // 1º steal ~3 min após o boot (como antes)
 }
 
@@ -56,6 +58,12 @@ async function runAllChecks(sock) {
     if (due('fornax')) {
       lastRun.fornax = Date.now()
       try { await checkFornaxSnipeAlerts(sock) } catch (e) { console.error('checkFornaxSnipeAlerts:', e.message) }
+      await sleep(1000)
+    }
+
+    if (due('plunder')) {
+      lastRun.plunder = Date.now()
+      try { await checkPlunderSnipeAlerts(sock) } catch (e) { console.error('checkPlunderSnipeAlerts:', e.message) }
       await sleep(1000)
     }
 
