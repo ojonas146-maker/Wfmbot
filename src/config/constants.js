@@ -85,6 +85,12 @@ const DESCENDIA_TYPES = {
   DT_PRESURE_GAUGE: 'Pressure Cooker', DT_PRESSURE_GAUGE: 'Pressure Cooker',
   PRESSURE_GAUGE: 'Pressure Cooker', PRESSURE_COOKER: 'Pressure Cooker',
   'PRESSURE COOKER': 'Pressure Cooker', PressureCooker: 'Pressure Cooker',
+  LOOT: 'Plunder', Loot: 'Plunder', DT_LOOT: 'Plunder',
+  RACE: 'Time Tribulation', Race: 'Time Tribulation', DT_RACE: 'Time Tribulation',
+  CAPTURE: 'Legacyte Harvest', Capture: 'Legacyte Harvest', DT_CAPTURE: 'Legacyte Harvest',
+  BREAK_TARGETS: 'Destroy Hologlobes', DT_BREAK_TARGETS: 'Destroy Hologlobes',
+  COLLECTION: 'Vitoplast Collection', DT_COLLECTION: 'Vitoplast Collection',
+  INTERCEPTION: 'Interception', DT_INTERCEPTION: 'Interception',
   Wisp: 'Wisp', Harrow: 'Harrow', Devil: 'Devil'
 }
 
@@ -122,7 +128,7 @@ const DESCENDIA_CHALLENGES = {
   GlassmakerCephalites: 'Glassmaker Cephalites', 'Glassmaker Cephalites': 'Glassmaker Cephalites',
   FoesVulnerableToRockets: 'Foes Vulnerable to Rockets', 'Foes Vulnerable to Rockets': 'Foes Vulnerable to Rockets',
   FoesVulnerableToArchguns: 'Foes Vulnerable to Archguns', 'Foes Vulnerable to Archguns': 'Foes Vulnerable to Archguns',
-  PlunderRoulette: 'Plunder Roulette', Race: 'Race'
+  PlunderRoulette: 'Plunder Roulette', Race: 'Race', BasicLoot: 'Plunder'
 }
 
 module.exports = {
