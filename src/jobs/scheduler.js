@@ -20,7 +20,6 @@ const EVERY_MS = {
   prices: 5 * 60 * 1000,   // alerta de preço (a mensagem do bot promete 5 min)
   invasions: 60 * 1000,    // não usa WFM
   fornax: 60 * 1000,       // worldState oficial, não usa WFM
-  plunder: 6 * 60 * 60 * 1000, // rotação semanal da Descendia, 6h basta
   riven: 60 * 1000,        // snipe de riven
   lich: 60 * 1000,         // snipe de kuva/tenet
   perfil: 60 * 1000,
@@ -28,7 +27,7 @@ const EVERY_MS = {
 }
 const TOLERANCE_MS = 5000
 const lastRun = {
-  prices: 0, invasions: 0, fornax: 0, plunder: 0, riven: 0, lich: 0, perfil: 0,
+  prices: 0, invasions: 0, fornax: 0, riven: 0, lich: 0, perfil: 0,
   steal: Date.now() - (EVERY_MS.steal - 3 * 60 * 1000) // 1º steal ~3 min após o boot (como antes)
 }
 
@@ -36,6 +35,23 @@ let running = false
 
 function due(name) {
   return Date.now() - lastRun[name] >= EVERY_MS[name] - TOLERANCE_MS
+}
+
+// Plunder: a rotação da Descendia só muda no reset semanal
+// (segunda 00:00 UTC = domingo 21:00 BRT). Checa uma vez no boot
+// (pega a semana atual + próximas 4) e depois toda segunda 00:05 UTC.
+let nextPlunderCheckAt = 0
+function nextWeeklyResetCheck(from = Date.now()) {
+  const d = new Date(from)
+  const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 5, 0))
+  // avança até a próxima segunda-feira (getUTCDay: 1 = segunda)
+  while (next.getTime() <= from || next.getUTCDay() !== 1) {
+    next.setUTCDate(next.getUTCDate() + 1)
+  }
+  return next.getTime()
+}
+function plunderDue() {
+  return Date.now() >= nextPlunderCheckAt
 }
 
 async function runAllChecks(sock) {
@@ -61,8 +77,8 @@ async function runAllChecks(sock) {
       await sleep(1000)
     }
 
-    if (due('plunder')) {
-      lastRun.plunder = Date.now()
+    if (plunderDue()) {
+      nextPlunderCheckAt = nextWeeklyResetCheck()
       try { await checkPlunderSnipeAlerts(sock) } catch (e) { console.error('checkPlunderSnipeAlerts:', e.message) }
       await sleep(1000)
     }
