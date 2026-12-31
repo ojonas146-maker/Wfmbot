@@ -36,6 +36,7 @@ function getHelp() {
     '🌌 *!zariman* · 🧪 *!lab* · 🏙️ *!hex*\n' +
     '🗡️ *!incursao* — missões Steel Path do dia\n' +
     '🔥 *!descendia [2-5|all]* — status das Descendências\n' +
+    '💰 *!plunder* — cofre nas próximas 5 rotações · *!snipeplunder* — avisa quando vier cofre pós-checkpoint\n' +
     '⚔️ *!invasoes* — invasões ativas\n' +
     '📜 *!acrithis* — loja semanal da Acrithis (Duviri)\n\n' +
 
