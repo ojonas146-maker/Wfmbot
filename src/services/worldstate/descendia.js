@@ -325,8 +325,16 @@ async function runPlunderSnipeCheck(sock, options = {}) {
           if (String(alert.targetJid).endsWith('@g.us') && sock.groupMetadata) {
             try {
               const meta = await sock.groupMetadata(alert.targetJid)
-              mentions = (meta.participants || []).map((pt) => pt.id).filter(Boolean)
-              if (mentions.length) text += '\n\n@todos'
+              // Marcar de verdade: o texto precisa conter @<numero> de cada um
+              // e o array mentions com o JID correspondente (padrao validado
+              // no bot de IA). Participante pode vir como LID: phoneNumber
+              // traz o JID real quando disponivel.
+              mentions = (meta.participants || [])
+                .map((pt) => pt.phoneNumber || pt.id)
+                .filter(Boolean)
+              if (mentions.length) {
+                text += '\n\n' + mentions.map((j) => '@' + String(j).split('@')[0].split(':')[0]).join(' ')
+              }
             } catch (e) { /* sem metadados: manda sem marcar */ }
           }
           await sock.sendMessage(alert.targetJid, mentions && mentions.length ? { text, mentions } : { text })
