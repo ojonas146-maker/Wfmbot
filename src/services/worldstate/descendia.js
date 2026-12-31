@@ -1,5 +1,7 @@
 // src/services/worldstate/descendia.js
 const axios = require('axios')
+const fs = require('fs')
+const { PLUNDER_ALERTS_FILE } = require('../../config/env')
 const { DESCENDIA_TYPES, DESCENDIA_CHALLENGES } = require('../../config/constants')
 const { formatBR, formatBRDate } = require('../../utils/time')
 
@@ -175,4 +177,167 @@ async function handleDescendiaCommand(arg) {
   return { texts: [msg1, msg2] }
 }
 
-module.exports = { handleDescendiaCommand, fetchOfficialWorldState, getDescendiaFromWS }
+
+// ===== Snipe de Plunder (cofre) =====
+// Plunder = DT_LOOT/BasicLoot: sala cheia de containers (Maphica/Ignia).
+// Farm: entrar pelo checkpoint anterior (Wisp 7 / Harrow 14), limpar os
+// andares até cair no cofre, coletar e abortar — o jogo salva a cada andar,
+// então o recurso fica. Quanto menos andares entre checkpoint e cofre,
+// melhor o ciclo. Duracao por tipo e estimativa de run rapida.
+const FLOOR_MINUTES = {
+  DT_RACE: 1, DT_CAPTURE: 1.5, DT_LOOT_CREATURES: 1.5, DT_BREAK_TARGETS: 1.5,
+  DT_COLLECTION: 2, DT_EXTERMINATE: 2, DT_MIMICS: 2, DT_UNIQUE: 2,
+  DT_ALCHEMY: 2.5, DT_SABOTAGE_HIVE: 2.5,
+  DT_NETRACELLS: 3, DT_BOSS: 3, DT_INFESTED_SALVAGE: 3, DT_SHRINE_DEFENSE: 3,
+  DT_SABOTAGE_DEFENSE: 3, DT_PRESURE_GAUGE: 3, DT_PRESSURE_GAUGE: 3,
+  DT_DEFENSE: 3.5, DT_EXCAVATION: 4, DT_INTERCEPTION: 4, DT_LOOT: 0.5
+}
+const CHECKPOINTS = [0, 7, 14]
+
+function analyzePlunder(descent) {
+  const challenges = (descent.Challenges || []).slice().sort((a, b) => (a.Index || 0) - (b.Index || 0))
+  const byIndex = {}
+  challenges.forEach((c) => { byIndex[c.Index] = c })
+  const loots = challenges.filter((c) => c.Type === 'DT_LOOT')
+  return loots.map((loot) => {
+    const checkpoint = CHECKPOINTS.filter((cp) => cp < loot.Index).pop() || 0
+    const path = []
+    for (let i = checkpoint + 1; i < loot.Index; i++) if (byIndex[i]) path.push(byIndex[i])
+    const minutes = path.reduce((sum, c) => sum + (FLOOR_MINUTES[c.Type] || 2.5), 0)
+    const rating = path.length <= 2 ? '🟢' : path.length <= 4 ? '🟡' : '🔴'
+    return { floor: loot.Index, checkpoint, path, minutes, rating }
+  })
+}
+
+function formatPlunderAnalysis(label, descent) {
+  const start = parseWFDate(descent.Activation)
+  const end = parseWFDate(descent.Expiry)
+  let t = label + '  ' + formatBRDate(start) + ' → ' + formatBRDate(end) + '\n'
+  const loots = analyzePlunder(descent)
+  if (!loots.length) return t + '   ⚪ sem Plunder (cofre) nesta rotação\n'
+  for (const l of loots) {
+    const cpName = l.checkpoint === 7 ? 'Wisp (7)' : l.checkpoint === 14 ? 'Harrow (14)' : 'início (1)'
+    const pathTxt = l.path.map((c) => c.Index + ' ' + friendlyType(c.Type)).join(' → ') || 'direto'
+    t += '   ' + l.rating + ' *Cofre no andar ' + l.floor + '* · checkpoint ' + cpName +
+      ' · ' + l.path.length + ' andar(es) no caminho · ~' + l.minutes.toFixed(1).replace('.', ',') + ' min de ciclo\n'
+    t += '      ' + pathTxt + '\n'
+  }
+  return t
+}
+
+async function getPlunderStatusMessage() {
+  const ws = await fetchOfficialWorldState()
+  const data = getDescendiaFromWS(ws)
+  if (!data) return '❌ Descendia não encontrada no WorldState oficial.'
+  let t = '💰 *PLUNDER (COFRE) — PRÓXIMAS 5 SEMANAS*\n\n'
+  t += formatPlunderAnalysis('*Atual*', data.atual)
+  data.proximas.forEach((d, i) => { t += formatPlunderAnalysis('*+' + (i + 1) + ' semana*', d) })
+  t += '\n🟢 ciclo curto (≤2 andares) · 🟡 médio · 🔴 longo (5 andares)\n'
+  t += 'Farm: checkpoint → andares → cofre → coletar → abortar (recurso fica).\n'
+  t += '`!snipeplunder` ativa o aviso automático nesta conversa.'
+  return t
+}
+
+function loadPlunderAlerts() {
+  try {
+    if (!fs.existsSync(PLUNDER_ALERTS_FILE)) return { nextId: 1, alerts: [] }
+    const data = JSON.parse(fs.readFileSync(PLUNDER_ALERTS_FILE, 'utf8'))
+    if (!data || !Array.isArray(data.alerts)) return { nextId: 1, alerts: [] }
+    if (!Number.isInteger(data.nextId) || data.nextId < 1) data.nextId = data.alerts.length + 1
+    return data
+  } catch (e) {
+    console.error('Erro ao ler alertas de plunder:', e.message)
+    return { nextId: 1, alerts: [] }
+  }
+}
+
+function savePlunderAlerts(data) {
+  fs.writeFileSync(PLUNDER_ALERTS_FILE, JSON.stringify(data, null, 2))
+}
+
+function togglePlunderSnipe(targetJid, ownerJid) {
+  const store = loadPlunderAlerts()
+  const idx = store.alerts.findIndex((a) => a.targetJid === targetJid)
+  if (idx !== -1) {
+    store.alerts.splice(idx, 1)
+    savePlunderAlerts(store)
+    return { enabled: false, message: '🔕 *SNIPE DE PLUNDER DESATIVADO*\n\nNão vou mais avisar nesta conversa sobre cofre na Descendia.' }
+  }
+  store.alerts.push({
+    id: store.nextId++, targetJid, ownerJid: ownerJid || targetJid,
+    kind: 'descendia-plunder', createdAt: new Date().toISOString(), notified: []
+  })
+  savePlunderAlerts(store)
+  return {
+    enabled: true,
+    message: '🎯 *SNIPE DE PLUNDER ATIVADO*\n\nVerifico as 5 rotações da Descendia (semana atual + próximas 4) e aviso nesta conversa quando aparecer cofre depois de checkpoint, com o tamanho do ciclo.\nUse `!snipeplunder off` para desativar · `!plunder` consulta agora.'
+  }
+}
+
+function disablePlunderSnipe(targetJid) {
+  const store = loadPlunderAlerts()
+  const before = store.alerts.length
+  store.alerts = store.alerts.filter((a) => a.targetJid !== targetJid)
+  if (store.alerts.length !== before) savePlunderAlerts(store)
+  return store.alerts.length !== before
+}
+
+function isPlunderSnipeEnabled(targetJid) {
+  return loadPlunderAlerts().alerts.some((a) => a.targetJid === targetJid)
+}
+
+let plunderQueue = Promise.resolve()
+
+async function runPlunderSnipeCheck(sock, options = {}) {
+  const store = loadPlunderAlerts()
+  const alerts = options.targetJid
+    ? store.alerts.filter((a) => a.targetJid === options.targetJid)
+    : store.alerts
+  if (!alerts.length) return { sent: 0 }
+
+  let data
+  try {
+    const ws = await fetchOfficialWorldState()
+    data = getDescendiaFromWS(ws)
+  } catch (e) {
+    console.error('checkPlunderSnipeAlerts:', e.message)
+    return { sent: 0, error: e }
+  }
+  if (!data) return { sent: 0 }
+
+  const rotations = [{ label: 'Atual', descent: data.atual }]
+  data.proximas.forEach((d, i) => rotations.push({ label: '+' + (i + 1) + ' semana', descent: d }))
+
+  let sent = 0
+  for (const alert of alerts) {
+    if (!Array.isArray(alert.notified)) alert.notified = []
+    for (const rot of rotations) {
+      const loots = analyzePlunder(rot.descent)
+      for (const l of loots) {
+        const id = parseWFDate(rot.descent.Activation) + '|floor' + l.floor
+        if (alert.notified.includes(id)) continue
+        const msg = '🚨 *SNIPE DE PLUNDER — COFRE NA DESCENDIA*\n\n' +
+          formatPlunderAnalysis('*' + rot.label + '*', rot.descent) +
+          '\nFarm: checkpoint → andares → cofre → coletar → abortar e repetir.'
+        try {
+          await sock.sendMessage(alert.targetJid, { text: msg })
+          alert.notified.push(id)
+          alert.notified = alert.notified.slice(-30)
+          savePlunderAlerts(store)
+          sent++
+        } catch (e) {
+          console.error('Erro ao enviar snipe de plunder:', e.message)
+        }
+      }
+    }
+  }
+  return { sent }
+}
+
+function checkPlunderSnipeAlerts(sock, options = {}) {
+  const run = () => runPlunderSnipeCheck(sock, options)
+  plunderQueue = plunderQueue.then(run, run)
+  return plunderQueue
+}
+
+module.exports = { handleDescendiaCommand, fetchOfficialWorldState, getDescendiaFromWS, analyzePlunder, getPlunderStatusMessage, togglePlunderSnipe, disablePlunderSnipe, isPlunderSnipeEnabled, checkPlunderSnipeAlerts }
